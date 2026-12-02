@@ -2,6 +2,8 @@ export {};
 import { configuredBackendWsUrl } from '../backendConnection';
 import { exportPinganData, exportPinganLogs } from '../pingan/localStore';
 import { PINGAN_PAUSED_KEY } from '../pingan/types';
+import { HEALTH_LOGIN_KEY, HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY, type CollectionStatus } from '../pinganHealth/types';
+import { exportHealthLogs, exportHealthResults } from '../pinganHealth/localStore';
 
 /**
  * 寰宇探针 Popup
@@ -91,6 +93,30 @@ async function refreshStatus() {
     tkText.textContent = '未打开';
   }
   await refreshPinganStatus();
+  await refreshPinganHealthStatus();
+}
+
+async function refreshPinganHealthStatus(): Promise<void> {
+  const [stored, session] = await Promise.all([
+    chrome.storage.local.get([HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY]),
+    chrome.storage.session.get(HEALTH_LOGIN_KEY)
+  ]);
+  const login = session[HEALTH_LOGIN_KEY] as { userId?: string } | undefined;
+  const paused = stored[HEALTH_PAUSED_KEY] !== false;
+  $('pingan-health-dot').className = paused ? 'dot dot-amber' : 'dot dot-green';
+  $('pingan-health-text').textContent = paused ? '已暂停' : '已启用';
+  $('toggle-pingan-health-collect').textContent = paused ? '恢复采集' : '暂停采集';
+  const status = stored[HEALTH_STATUS_KEY] as CollectionStatus | undefined;
+  const labels = { running: '正在采集', completed: '本轮已完成', partial_failure: '本轮部分失败',
+    error: '采集失败', paused: '本轮已暂停' };
+  $('pingan-health-status').textContent = [
+    login?.userId ? `已登录 · 账号 ID ${login.userId}` : '等待登录平安健康险',
+    status && labels[status.state],
+    status?.pageNum && status.totalPages ? `第 ${status.pageNum}/${status.totalPages} 页` : '',
+    status?.error
+  ].filter(Boolean).join(' · ');
+  $('pingan-health-counts').textContent = status?.orderCount === undefined ? '尚无采集记录'
+    : `工单 ${status.orderCount} · 错误 ${status.errorCount ?? 0}`;
 }
 
 async function refreshPinganStatus(): Promise<void> {
@@ -422,8 +448,30 @@ async function clearEditAnalysis() {
   $('download-pingan-logs').addEventListener('click', () => {
     downloadPinganLogs().catch((error) => alert(`导出平安采集日志失败：${error instanceof Error ? error.message : String(error)}`));
   });
+  $('toggle-pingan-health-collect').addEventListener('click', () => {
+    void (async () => {
+      const stored = await chrome.storage.local.get(HEALTH_PAUSED_KEY);
+      const paused = stored[HEALTH_PAUSED_KEY] === false;
+      await chrome.storage.local.set({ [HEALTH_PAUSED_KEY]: paused });
+      if (paused) return;
+      const tabs = await chrome.tabs.query({ url: 'https://ehis-unity.health.pingan.com/*' });
+      await Promise.allSettled(tabs.flatMap(tab => tab.id == null ? [] : [chrome.scripting.executeScript({
+        target: { tabId: tab.id }, files: ['pinganHealthCollector.global.js']
+      })]));
+    })().catch(error => alert(`切换平安健康险采集状态失败：${String(error)}`));
+  });
+  $('download-pingan-health-data').addEventListener('click', () => {
+    void exportHealthResults().then(data => downloadJSON(data, `pingan-health-results-${Date.now()}.json`))
+      .catch(error => alert(`导出平安健康险采集结果失败：${String(error)}`));
+  });
+  $('download-pingan-health-logs').addEventListener('click', () => {
+    void exportHealthLogs().then(data => downloadJSON(data, `pingan-health-logs-${Date.now()}.json`))
+      .catch(error => alert(`导出平安健康险采集日志失败：${String(error)}`));
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && (changes[PINGAN_STATUS_STORAGE_KEY] || changes[PINGAN_PAUSED_KEY])) void refreshPinganStatus();
+    if (area === 'local' && (changes[HEALTH_STATUS_KEY] || changes[HEALTH_PAUSED_KEY])) void refreshPinganHealthStatus();
+    if (area === 'session' && changes[HEALTH_LOGIN_KEY]) void refreshPinganHealthStatus();
   });
 
   $('save-config').addEventListener('click', () => {

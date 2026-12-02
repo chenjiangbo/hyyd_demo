@@ -190,7 +190,7 @@ export async function findPinganMysqlOrderNo(channelOrderNo: string, candidateDd
 }
 
 /** 直接在远端寰宇主表创建订单；调用方负责先按 B 端订单号查重。 */
-export async function createHuanyuOrderOnMysql(row: Record<string, unknown>): Promise<void> {
+export async function createHuanyuOrderOnMysql(row: Record<string, unknown>, connectionOverride?: PoolConnection): Promise<void> {
   const columns = [
     'DDBH', 'DD_state', 'BDQD', 'BDQD_DDBH', 'BDQD_DDBH2', 'BDQD_FWXM', 'DDJE', 'KHJL',
     'JZR_XM', 'JZR_ZJLX', 'JZR_XB', 'JZR_NL', 'JZR_LXDH',
@@ -204,12 +204,12 @@ export async function createHuanyuOrderOnMysql(row: Record<string, unknown>): Pr
     BBQ_YD: "DATE_FORMAT(NOW(), '%Y%m%d %H:%i:%s')", DATE_YD: "DATE_FORMAT(NOW(), '%Y%m%d')"
   }
   const sql = `INSERT INTO \`HY_FACT_DDCX_NEW\` (${insertColumns.map((column) => `\`${column}\``).join(', ')}) VALUES (${insertColumns.map((column) => creationValues[column] ?? '?').join(', ')})`
-  const connection = await mysqlWriterPool().getConnection()
+  const connection = connectionOverride ?? await mysqlWriterPool().getConnection()
   try {
     await connection.query("SET time_zone = '+08:00'")
     await connection.execute(sql, values(row, insertColumns.filter((column) => !creationValues[column])))
   } finally {
-    connection.release()
+    if (!connectionOverride) connection.release()
   }
 }
 

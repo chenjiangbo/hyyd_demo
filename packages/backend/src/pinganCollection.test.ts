@@ -170,6 +170,11 @@ test('an existing order with unchanged status is acknowledged without updating i
 test('PingAn routes resolve the employee by maintained account without the general employee-code header', () => {
   assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan/identify'), true)
   assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan/orders'), true)
+  assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan-health/runs/start'), true)
+  assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan-health/runs/finish'), true)
+  assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan-health/pages'), true)
+  assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan-health/orders'), true)
+  assert.equal(isEmployeeAuthExemptPath('/api/v1/pingan-health/unrelated'), false)
   assert.equal(isEmployeeAuthExemptPath('/api/v1/admin/pingan/orders'), true)
   assert.equal(isEmployeeAuthExemptPath('/api/v1/orders'), false)
 })

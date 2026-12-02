@@ -1,0 +1,257 @@
+import {
+  errorText, HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY, HEALTH_WORKBENCH_URL, identifier, isHealthPage, object, withoutFiles,
+  type CollectionStatus, type JsonObject
+} from './types';
+
+type Run = { runId: string; userId: string; windowStart: string; windowEnd: string };
+type Send = (action: string, body?: JsonObject) => Promise<unknown>;
+const feedbackNames = new Set(['有效反馈', '服务反馈', '沟通留言']);
+
+function objects(value: unknown): JsonObject[] {
+  if (!Array.isArray(value)) throw new Error('接口未返回列表');
+  return value.map(object);
+}
+
+async function message(action: string, runId?: string, body?: JsonObject): Promise<unknown> {
+  if (stopped) throw new Error('Extension context invalidated.');
+  try {
+    const result = await chrome.runtime.sendMessage({ type: 'PINGAN_HEALTH_COLLECTION', action, runId, body });
+    if (!result?.ok) throw new Error(result?.error || '平安健康险采集后台无响应');
+    return result.data;
+  } catch (error) {
+    stopInvalidatedCollector(error);
+    throw error;
+  }
+}
+
+async function saveStatus(status: CollectionStatus) {
+  await chrome.storage.local.set({ [HEALTH_STATUS_KEY]: status });
+}
+
+function numberField(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('列表分页信息无效');
+  return value;
+}
+
+function delay(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
+
+async function readPage(send: Send, query: JsonObject): Promise<JsonObject> {
+  try { return object(await send('list', query)); }
+  catch (error) {
+    if (stopped) throw error;
+    await delay(1_000);
+    return object(await send('list', query));
+  }
+}
+
+async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, lastFeedbackAt: string) {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const feedbackErrors = row.serviceItemCode === 'HMM02N009' || row.serviceItemName === '住院协助' ? warnings : errors;
+  async function attempt<T>(name: string, read: () => Promise<T>, issues = errors): Promise<T | undefined> {
+    try { return await read(); }
+    catch (error) { issues.push(errorText(`${name}：${errorText(error)}`)); }
+  }
+  const detailJson = await attempt('订单详情', async () => withoutFiles(await send('detail', { pahOrderNo })));
+  const ordId = detailJson?.ordId == null || detailJson.ordId === '' ? undefined : identifier(detailJson.ordId);
+  const taskValue = detailJson?.sopTaskId || row.sopTaskId;
+  const sopTaskId = taskValue ? identifier(taskValue) : undefined;
+  const tasksJson = await attempt('作业环节', async () =>
+    objects((await send('tasks', { pahOrderNo })) ?? []).map(withoutFiles), feedbackErrors);
+  const feedbacks = [];
+  for (const task of tasksJson ?? []) {
+    for (const segment of objects(task.segmentList ?? [])) {
+      const segmentName = String(segment.segmentName ?? '').trim();
+      if (!feedbackNames.has(segmentName) && ![4, 5, '4', '5'].includes(segment.feedbackType as number | string)) continue;
+      const segmentId = identifier(segment.segmentId);
+      const taskId = identifier(task.taskId);
+      const records = await attempt(segmentName, async () =>
+        objects((await send('feedback', { segmentId })) ?? []).map(withoutFiles), feedbackErrors);
+      for (const record of records ?? []) {
+        const feedbackId = identifier(record.feedbackId);
+        const fields = await attempt(`${segmentName}补充字段`, async () =>
+          send('feedbackFields', { feedbackId }), feedbackErrors);
+        const feedbackJson = fields == null ? record : { ...record, realTimeData: withoutFiles({ value: fields }).value };
+        feedbacks.push({ segmentId, segmentName, taskId, feedbackId, feedbackJson });
+      }
+    }
+  }
+  await send('order', {
+    pahOrderNo, lastFeedbackAt, ordId, sopTaskId, listJson: withoutFiles(row), detailJson, tasksJson, feedbacks, errors
+  });
+  return { errors, warnings };
+}
+
+async function collect(run: Run) {
+  const { userId, runId, windowStart, windowEnd } = run;
+  const send: Send = (action, body) => message(action, runId, body);
+  const seen = new Map<string, string>();
+  const saved = new Set<string>();
+  let totalPages = 0;
+  let errorCount = 0;
+  let lastError: string | undefined;
+  let state: CollectionStatus['state'] = 'completed';
+  const progress = (pageNum?: number) => saveStatus({
+    state: 'running', userId, runId, pageNum, totalPages, orderCount: saved.size, errorCount
+  });
+  async function recordError(error: unknown, context: JsonObject = {}) {
+    errorCount++;
+    lastError = errorText(error);
+    await send('event', { ...context, error: lastError }).catch(() => undefined);
+  }
+  const isPaused = async () => !isHealthPage(location.href) ||
+    (await chrome.storage.local.get(HEALTH_PAUSED_KEY))[HEALTH_PAUSED_KEY] !== false;
+  try {
+    await progress();
+    // Filter broadly by calendar date at the source, then enforce the exact rolling window.
+    const query = {
+      feedbackDateBegin: `${windowStart.slice(0, 10)} 00:00:00`,
+      feedbackDateEnd: `${windowEnd.slice(0, 10)} 00:00:00`
+    };
+    for (let pageNum = 1; pageNum <= Math.max(totalPages, 1); pageNum++) {
+      if (await isPaused()) { state = 'paused'; break; }
+      let rows: JsonObject[];
+      let pageTotal: number;
+      let totalCount: number;
+      try {
+        const response = await readPage(send, { ...query, pageNum });
+        if (response.pageNo !== pageNum) throw new Error('接口返回的页码与请求不一致');
+        rows = objects(response.dataList);
+        pageTotal = numberField(response.totalPages);
+        totalCount = numberField(response.totalCount);
+        totalPages = Math.max(totalPages, pageTotal);
+      } catch (error) {
+        if (await isPaused()) { state = 'paused'; break; }
+        await recordError(error, { pageNum });
+        await send('page', { pageNum, error: lastError });
+        if (pageNum === 1) { state = 'error'; break; }
+        continue;
+      }
+      await send('page', { pageNum, totalPages: pageTotal, totalCount, rowCount: rows.length });
+      for (const row of rows) {
+        if (await isPaused()) { state = 'paused'; break; }
+        try {
+          const lastFeedbackAt = row.lastFeedBackDate;
+          if (typeof lastFeedbackAt !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(lastFeedbackAt)) {
+            throw new Error('工单缺少有效的最新反馈时间');
+          }
+          if (lastFeedbackAt < windowStart || lastFeedbackAt > windowEnd) continue;
+          const pahOrderNo = identifier(row.pahOrderNo);
+          if ((seen.get(pahOrderNo) ?? '') >= lastFeedbackAt) continue;
+          const { errors, warnings } = await captureOrder(send, row, pahOrderNo, lastFeedbackAt);
+          saved.add(pahOrderNo);
+          for (const warning of warnings) {
+            await send('event', { pageNum, pahOrderNo, level: 'warning', message: warning }).catch(() => undefined);
+          }
+          if (errors.length) {
+            for (const error of errors) await recordError(error, { pageNum, pahOrderNo });
+          } else {
+            seen.set(pahOrderNo, lastFeedbackAt);
+          }
+          await delay(200);
+        } catch (error) {
+          if (await isPaused()) { state = 'paused'; break; }
+          await recordError(error, { pageNum, pahOrderNo: row.pahOrderNo });
+        }
+      }
+      await progress(pageNum);
+      if (state === 'paused') break;
+    }
+    if (state === 'completed' && errorCount) state = 'partial_failure';
+  } catch (error) {
+    state = 'error';
+    await recordError(error);
+  }
+  try {
+    await send('finish', { state, orderCount: saved.size, errorCount, error: lastError });
+  } catch (error) {
+    state = 'error';
+    await recordError(error);
+  }
+  await saveStatus({ state, userId, runId, totalPages, orderCount: saved.size, errorCount, error: lastError });
+}
+
+let running = false;
+let stopped = false;
+let pollTimer: ReturnType<typeof setInterval> | undefined;
+let sessionFrame: HTMLIFrameElement | undefined;
+let frameTimeout: ReturnType<typeof setTimeout> | undefined;
+let nextSessionAttempt = 0;
+
+function closeSessionFrame() {
+  if (frameTimeout !== undefined) clearTimeout(frameTimeout);
+  frameTimeout = undefined;
+  sessionFrame?.remove();
+  sessionFrame = undefined;
+}
+
+function stopInvalidatedCollector(error: unknown): boolean {
+  if (!stopped && !/extension context invalidated/i.test(errorText(error))) return false;
+  if (!stopped) {
+    stopped = true;
+    if (pollTimer !== undefined) clearInterval(pollTimer);
+    window.removeEventListener('hashchange', onHashChange);
+    closeSessionFrame();
+  }
+  return true;
+}
+
+function loadSessionInCurrentTab() {
+  if (sessionFrame || Date.now() < nextSessionAttempt || !document.documentElement) return;
+  nextSessionAttempt = Date.now() + 120_000;
+  // Same-origin frames share the tab's session storage with the signed-in page.
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  frame.src = HEALTH_WORKBENCH_URL;
+  sessionFrame = frame;
+  document.documentElement.append(frame);
+  frameTimeout = setTimeout(closeSessionFrame, 45_000);
+}
+
+async function tick() {
+  if (stopped || running || !isHealthPage(location.href)) return;
+  running = true;
+  try {
+    // The workbench shell writes these keys when sign-in completes, including on the home page.
+    const storage = window.sessionStorage;
+    const token = storage?.getItem('token');
+    const userId = storage?.getItem('unityUserId');
+    const login = token && userId ? { token, userId, username: storage.getItem('unityLoginName') ?? '' } : null;
+    const result = await message('begin', undefined, { login }) as (Run & { waiting?: boolean }) | null;
+    if (result?.waiting) loadSessionInCurrentTab();
+    if (result?.runId) {
+      closeSessionFrame();
+      await collect(result);
+    }
+  } catch (error) {
+    if (!stopInvalidatedCollector(error)) console.warn('[平安健康险]', errorText(error));
+  } finally {
+    running = false;
+  }
+}
+
+function onHashChange() { void tick(); }
+
+const page = globalThis as typeof globalThis & { pinganHealthCollectorInstalled?: boolean };
+if (!page.pinganHealthCollectorInstalled) {
+  page.pinganHealthCollectorInstalled = true;
+  chrome.runtime.onMessage.addListener(msg => {
+    if (msg?.type === 'PINGAN_HEALTH_SESSION_READY') {
+      closeSessionFrame();
+      void tick();
+    }
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[HEALTH_PAUSED_KEY]) return;
+    if (changes[HEALTH_PAUSED_KEY].newValue === false) {
+      nextSessionAttempt = 0;
+      void tick();
+    } else closeSessionFrame();
+  });
+  window.addEventListener('hashchange', onHashChange);
+  pollTimer = setInterval(() => void tick(), 15_000);
+  void tick();
+}

@@ -66,6 +66,16 @@
       ],
       "run_at": "document_start",
       "all_frames": false
+    },
+    {
+      "matches": [
+        "https://ehis-unity.health.pingan.com/*"
+      ],
+      "js": [
+        "pinganHealthCollector.global.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
     }
   ],
   "web_accessible_resources": [

@@ -30,6 +30,8 @@ import { addAdminSocket, removeAdminSocket } from './routes/adminBus.js'
 import { saveOrderAttachments, saveOrderDetailBundle } from './orderDetail.js'
 import { saveTaikangFormEvent } from './taikangFormRecording.js'
 import { registerPinganIngestRoutes } from './pinganCollection.js'
+import { registerPinganHealthCollectionRoutes } from './pinganHealthCollection.js'
+import { healthAbiJobsAvailable, startHealthAbiWorker } from './services/pinganHealthAbiWorker.js'
 import { pinganMysqlOrderJobsAvailable, startPinganMysqlOrderWorker } from './services/pinganMysqlOrderWorker.js'
 import { startPinganMedicalMatching } from './services/pinganMedicalMatching.js'
 import { ensureOrderIdCardOcrTable, scheduleOrderIdCardOcr } from './services/orderIdCardOcr.js'
@@ -1068,6 +1070,8 @@ async function start() {
     registerApiRoutes(server, prisma, minioClient, minioPublicClient)
     const pinganMysqlJobsEnabled = await pinganMysqlOrderJobsAvailable(prisma)
     registerPinganIngestRoutes(server, prisma, minioClient, pinganMysqlJobsEnabled)
+    const healthAbiEnabled = await healthAbiJobsAvailable(prisma)
+    registerPinganHealthCollectionRoutes(server, prisma, healthAbiEnabled)
 
     // 4.1 注册管理后台 admin 路由（独立 JWT cookie 鉴权，挂 /api/v1/admin/*）
     registerAdminRoutes(server, prisma, minioClient, minioPublicClient)
@@ -1155,6 +1159,10 @@ async function start() {
       server.addHook('onClose', async () => { stopPinganMysqlOrderWorker() })
     }
     const [pinganMedicalColumn] = await prisma.$queryRaw<Array<{ available: boolean }>>`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='pingan_orders' AND column_name='medical_info') AS available`
+    if (healthAbiEnabled) {
+      const stopHealthAbi = startHealthAbiWorker(prisma, server.log)
+      server.addHook('onClose', async () => { stopHealthAbi() })
+    }
     if (pinganMedicalColumn?.available) {
       const stopPinganMedicalMatching = startPinganMedicalMatching(prisma, server.log)
       server.addHook('onClose', async () => { stopPinganMedicalMatching() })

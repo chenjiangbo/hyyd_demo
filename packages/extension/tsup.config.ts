@@ -10,6 +10,7 @@ export default defineConfig({
     formRecorderPage: 'src/content/formRecorderPage.ts',
     pinganPageProbe: 'src/pingan/pageProbe.ts',
     pinganCollector: 'src/pingan/content.ts',
+    pinganHealthCollector: 'src/pinganHealth/content.ts',
     hyhomeDetector: 'src/content/hyhomeDetector.ts',
     hyhomeCalculation: 'src/content/hyhomeCalculation.ts',
     popup: 'src/popup/index.ts'

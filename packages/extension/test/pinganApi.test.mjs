@@ -97,11 +97,11 @@ test('keeps completed orders status-only and avoids refreshing captured details'
   assert.equal(shouldCapturePinganOrderDetails('待预约', false), true);
 });
 
-test('scans a rolling calendar month and polls every five minutes', () => {
+test('scans a rolling calendar month and polls every thirty minutes', () => {
   assert.equal(oneMonthBefore('2026-11-19'), '2026-10-19');
   assert.equal(oneMonthBefore('2026-03-31'), '2026-02-28');
   assert.throws(() => oneMonthBefore('2026-02-30'), /查询日期无效/);
-  assert.equal(PINGAN_POLL_INTERVAL_MS, 5 * 60 * 1000);
+  assert.equal(PINGAN_POLL_INTERVAL_MS, 30 * 60 * 1000);
 });
 
 test('extracts the logged-in PingAn ID from user.getUserInfo response shape', () => {
