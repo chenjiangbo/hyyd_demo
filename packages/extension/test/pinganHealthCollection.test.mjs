@@ -92,15 +92,19 @@ test('collects all pages and optional feedback segments without files', { timeou
   const windowStart = '2026-02-28 12:00:00';
   const windowEnd = '2026-03-31 12:00:00';
   const rows = [
-    { pahOrderNo: 'OUTSIDE', lastFeedBackDate: '2026-03-31 12:00:01' },
-    { pahOrderNo: 'SERVICE_ONLY', lastFeedBackDate: windowStart },
-    { pahOrderNo: 'WITH_MESSAGE', lastFeedBackDate: windowEnd },
-    { pahOrderNo: 'INPATIENT', lastFeedBackDate: windowEnd, serviceItemName: '住院协助', serviceItemCode: 'HMM02N009' }
+    { pahOrderNo: 'OUTSIDE', lastFeedBackDate: '2026-03-31 12:00:01', actualHandlerId: 'OUTSIDE_HANDLER' },
+    { pahOrderNo: 'SERVICE_ONLY', lastFeedBackDate: windowStart, actualHandlerId: 'HANDLER_A' },
+    { pahOrderNo: 'WITH_MESSAGE', lastFeedBackDate: windowEnd, actualHandlerId: 'HANDLER_B' },
+    { pahOrderNo: 'INPATIENT', lastFeedBackDate: windowEnd, actualHandlerId: 'HANDLER_A', serviceItemName: '住院协助', serviceItemCode: 'HMM02N009' },
+    { pahOrderNo: 'UNMAPPED', lastFeedBackDate: windowEnd, actualHandlerId: 'UNKNOWN' },
+    { pahOrderNo: 'MISSING_HANDLER', lastFeedBackDate: windowEnd },
+    { pahOrderNo: 'REJECTED', lastFeedBackDate: windowEnd, actualHandlerId: 'HANDLER_A' }
   ];
   const captured = [];
   const pages = [];
   const events = [];
   const listRequests = [];
+  const detailRequests = [];
   let finish;
   const finished = new Promise(resolve => { finish = resolve; });
   const actions = {
@@ -110,9 +114,10 @@ test('collects all pages and optional feedback segments without files', { timeou
       return { pageNo: body.pageNum, totalPages: 2, totalCount: rows.length,
         dataList: body.pageNum === 1 ? rows.slice(0, 2) : rows.slice(2) };
     },
-    detail: body => ({
-      ordId: `DETAIL-${body.pahOrderNo}`, infos: [{ imageMapList: [{ fileHisosUrl: 'https://files.example/image.jpg' }] }]
-    }),
+    detail: body => {
+      detailRequests.push(body.pahOrderNo);
+      return { ordId: `DETAIL-${body.pahOrderNo}`, infos: [{ imageMapList: [{ fileHisosUrl: 'https://files.example/image.jpg' }] }] };
+    },
     tasks: body => {
       if (body.pahOrderNo === 'INPATIENT') throw new Error('无权查看作业环节');
       return [{
@@ -127,9 +132,16 @@ test('collects all pages and optional feedback segments without files', { timeou
       ? [{ feedbackId: 'F1', reports: { serviceStatus: 'done', pictureUploadList: [{ fileHisosUrl: 'https://files.example/image.jpg' }] } }]
       : [{ feedbackId: 'F2', element: { feedbackElements: [] } }],
     feedbackFields: () => undefined,
-    page: body => pages.push(body),
+    page: body => {
+      pages.push(body);
+      return { saved: true, matchedHandlerIds: body.handlerIds.filter(id => ['HANDLER_A', 'HANDLER_B'].includes(id)) };
+    },
     event: body => events.push(body),
-    order: body => captured.push(body),
+    order: body => {
+      if (body.pahOrderNo === 'REJECTED') return { saved: false };
+      captured.push(body);
+      return { saved: true };
+    },
     finish: body => finish(body)
   };
   const listener = { addListener() {} };
@@ -151,6 +163,9 @@ test('collects all pages and optional feedback segments without files', { timeou
   assert.equal(result.orderCount, 3);
   assert.equal(result.errorCount, 0);
   assert.deepEqual(pages.map(x => x.pageNum), [1, 2]);
+  assert.deepEqual(Array.from(pages[0].handlerIds), ['HANDLER_A']);
+  assert.deepEqual(Array.from(pages[1].handlerIds), ['HANDLER_B', 'HANDLER_A', 'UNKNOWN']);
+  assert.deepEqual(detailRequests, ['SERVICE_ONLY', 'WITH_MESSAGE', 'INPATIENT', 'REJECTED']);
   assert.ok(listRequests.every(x => x.feedbackDateBegin === '2026-02-28 00:00:00' &&
     x.feedbackDateEnd === '2026-03-31 00:00:00'));
   assert.equal(captured[0].ordId, 'DETAIL-SERVICE_ONLY');

@@ -33,6 +33,16 @@ function numberField(value: unknown): number {
   return value;
 }
 
+function actualHandlerId(row: JsonObject): string {
+  const id = typeof row.actualHandlerId === 'string' ? row.actualHandlerId.trim() : '';
+  return id.length <= 120 ? id : '';
+}
+
+function feedbackTime(row: JsonObject): string | undefined {
+  const value = row.lastFeedBackDate;
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value : undefined;
+}
+
 function delay(ms: number) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
@@ -78,10 +88,10 @@ async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, las
       }
     }
   }
-  await send('order', {
+  const result = object(await send('order', {
     pahOrderNo, lastFeedbackAt, ordId, sopTaskId, listJson: withoutFiles(row), detailJson, tasksJson, feedbacks, errors
-  });
-  return { errors, warnings };
+  }));
+  return { saved: result.saved === true, errors, warnings };
 }
 
 async function collect(run: Run) {
@@ -129,18 +139,30 @@ async function collect(run: Run) {
         if (pageNum === 1) { state = 'error'; break; }
         continue;
       }
-      await send('page', { pageNum, totalPages: pageTotal, totalCount, rowCount: rows.length });
+      const inWindow = (date: string) => date >= windowStart && date <= windowEnd;
+      const handlerIds = new Set<string>();
+      for (const row of rows) {
+        const date = feedbackTime(row);
+        const handlerId = actualHandlerId(row);
+        if (date && inWindow(date) && handlerId) handlerIds.add(handlerId);
+      }
+      const page = object(await send('page', {
+        pageNum, totalPages: pageTotal, totalCount, rowCount: rows.length, handlerIds: [...handlerIds]
+      }));
+      if (!Array.isArray(page.matchedHandlerIds)) throw new Error('采集后台未返回实际处理人匹配结果');
+      const matchedHandlerIds = new Set(page.matchedHandlerIds);
       for (const row of rows) {
         if (await isPaused()) { state = 'paused'; break; }
         try {
-          const lastFeedbackAt = row.lastFeedBackDate;
-          if (typeof lastFeedbackAt !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(lastFeedbackAt)) {
+          const lastFeedbackAt = feedbackTime(row);
+          if (!lastFeedbackAt) {
             throw new Error('工单缺少有效的最新反馈时间');
           }
-          if (lastFeedbackAt < windowStart || lastFeedbackAt > windowEnd) continue;
+          if (!inWindow(lastFeedbackAt) || !matchedHandlerIds.has(actualHandlerId(row))) continue;
           const pahOrderNo = identifier(row.pahOrderNo);
           if ((seen.get(pahOrderNo) ?? '') >= lastFeedbackAt) continue;
-          const { errors, warnings } = await captureOrder(send, row, pahOrderNo, lastFeedbackAt);
+          const { saved: stored, errors, warnings } = await captureOrder(send, row, pahOrderNo, lastFeedbackAt);
+          if (!stored) continue;
           saved.add(pahOrderNo);
           for (const warning of warnings) {
             await send('event', { pageNum, pahOrderNo, level: 'warning', message: warning }).catch(() => undefined);

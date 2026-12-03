@@ -8,6 +8,13 @@ export const MEDICAL_CHANNEL = 'pingan_health_medical'
 function obj(value: unknown): Json {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
 }
+
+export function healthActualHandlerId(listJson: unknown): string {
+  const value = obj(listJson).actualHandlerId
+  const id = typeof value === 'string' ? value.trim() : ''
+  return id.length <= 120 ? id : ''
+}
+
 function txt(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''
 }

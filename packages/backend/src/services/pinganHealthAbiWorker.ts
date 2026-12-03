@@ -5,7 +5,7 @@ import type { RowDataPacket } from 'mysql2'
 import { findHuanyuChannelById, listHuanyuChannelProducts } from '../db/remoteDictionary.js'
 import { createHuanyuOrderOnMysql, findHuanyuOrderNoOnMysqlByChannelOrderNo, getHuanyuWriterPool } from '../huanyuMysqlPush.js'
 import { generateDdbh } from '../huanyuOrderSync.js'
-import { healthCancelled, healthChannel, healthPatient, selectHealthProduct } from './pinganHealthAbiMapping.js'
+import { healthActualHandlerId, healthCancelled, healthChannel, healthPatient, selectHealthProduct } from './pinganHealthAbiMapping.js'
 
 type Job = { pah_order_no: string; candidate_ddbh: string }
 type Outcome = { state: 'created' | 'skipped' | 'pending'; orderNo?: string; note?: string }
@@ -54,7 +54,6 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
   const order = await prisma.pinganHealthOrder.findUniqueOrThrow({
     where: { pahOrderNo: job.pah_order_no },
     include: {
-      employee: { select: { token: true } },
       feedbacks: { where: { segmentName: '服务反馈' }, orderBy: [{ capturedAt: 'desc' }, { feedbackId: 'desc' }],
         select: { feedbackJson: true } }
     }
@@ -63,6 +62,11 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
   if (order.ordId.length > 50 || order.pahOrderNo.length > 50) return { state: 'pending', note: '订单号长度超出 ABI 字段范围' }
   const existing = await findHuanyuOrderNoOnMysqlByChannelOrderNo(order.ordId)
   if (existing) return { state: existing === job.candidate_ddbh ? 'created' : 'skipped', orderNo: existing }
+  const handlerId = healthActualHandlerId(order.listJson)
+  const handler = handlerId ? await prisma.employee.findUnique({
+    where: { pinganHealthUserId: handlerId }, select: { token: true }
+  }) : null
+  if (!handler?.token.trim()) return { state: 'pending', note: '等待配置平安健康险实际处理人及员工登录名' }
   const feedback = order.feedbacks.find(entry => {
     const value = entry.feedbackJson
     return value && typeof value === 'object' && !Array.isArray(value) && value.reports
@@ -85,7 +89,7 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
     BDQD_DDBH2: order.pahOrderNo,
     BDQD_FWXM: project?.id ?? null,
     DDJE: project?.price ?? null,
-    KHJL: order.employee.token,
+    KHJL: handler.token,
     ...healthPatient(order.detailJson)
   })
 }

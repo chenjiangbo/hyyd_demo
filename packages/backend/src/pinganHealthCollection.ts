@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { formatShanghaiDateTime, parseShanghaiDateTime } from './time/shanghaiTime.js'
 import { enqueueHealthAbiOrder } from './services/pinganHealthAbiWorker.js'
+import { healthActualHandlerId } from './services/pinganHealthAbiMapping.js'
 
 const id = z.string().trim().min(1).max(120)
 const runId = z.string().uuid()
@@ -26,7 +27,8 @@ const runEnd = scope.extend({
 })
 const pageBody = scope.extend({
   pageNum: count.min(1), totalPages: count.optional(), totalCount: count.optional(),
-  rowCount: count.optional(), error: z.string().max(500).optional()
+  rowCount: count.optional(), error: z.string().max(500).optional(),
+  handlerIds: z.array(id).max(100).optional()
 })
 const orderBody = scope.extend({
   pahOrderNo: id, ordId: id.optional(), sopTaskId: id.optional(),
@@ -100,15 +102,19 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
     return { id: runId }
   })
 
-  route('pages', pageBody, async ({ userId, runId, pageNum, ...result }) => {
+  route('pages', pageBody, async ({ userId, runId, pageNum, handlerIds, ...result }) => {
     await activeRun({ userId, runId })
+    const employees = handlerIds?.length ? await prisma.employee.findMany({
+      where: { pinganHealthUserId: { in: handlerIds } },
+      select: { pinganHealthUserId: true }
+    }) : []
     const data = { ...result, capturedAt: new Date() }
     await prisma.pinganHealthCollectionPage.upsert({
       where: { runId_pageNum: { runId, pageNum } },
       create: { runId, pageNum, ...data },
       update: data
     })
-    return { saved: true }
+    return { saved: true, matchedHandlerIds: employees.map(employee => employee.pinganHealthUserId) }
   })
 
   route('orders', orderBody, async (input) => {
@@ -117,6 +123,8 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
     if (lastFeedbackAt < run.windowStart || lastFeedbackAt > run.windowEnd) {
       throw new CollectionError(400, '订单最新反馈时间超出本轮采集范围')
     }
+    const handlerId = healthActualHandlerId(input.listJson)
+    if (!handlerId) return { saved: false }
     const capturedAt = new Date()
     const data = {
       employeeId: run.employeeId,
@@ -130,7 +138,11 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
       tasksJson: input.tasksJson as Prisma.InputJsonArray | undefined,
       errors: input.errors
     }
-    await prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
+      const handler = await tx.employee.findUnique({
+        where: { pinganHealthUserId: handlerId }, select: { id: true }
+      })
+      if (!handler) return false
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${pahOrderNo}, 0))`
       const previous = await tx.pinganHealthOrder.findUnique({
         where: { pahOrderNo },
@@ -141,7 +153,7 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
       }
       if (previous && (previous.lastFeedbackAt > lastFeedbackAt ||
           (+previous.lastFeedbackAt === +lastFeedbackAt && previous.lastRun.windowEnd > run.windowEnd))) {
-        return
+        return true
       }
       await tx.pinganHealthOrder.upsert({
         where: { pahOrderNo },
@@ -157,7 +169,8 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
         })
       }
       if (abiJobsEnabled && !previous) await enqueueHealthAbiOrder(tx, pahOrderNo)
+      return true
     })
-    return { saved: true }
+    return { saved }
   })
 }

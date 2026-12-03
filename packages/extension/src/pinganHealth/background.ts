@@ -240,18 +240,22 @@ export function registerHealthCollection(backend: Backend): void {
     if (paused) throw new Error('平安健康险采集已暂停');
 
     switch (message.action) {
-      case 'page':
-        await saveHealthRecord('pages', { ...body, userId, runId: lease.runId, capturedAt: new Date().toISOString() });
+      case 'page': {
+        const { handlerIds: _handlerIds, ...page } = body;
+        await saveHealthRecord('pages', { ...page, userId, runId: lease.runId, capturedAt: new Date().toISOString() });
         return write('pages', userId, lease.runId, body);
+      }
       case 'order': {
         const record = { ...body, userId, runId: lease.runId, capturedAt: new Date().toISOString() };
         let uploaded = false;
+        let skipped = false;
         try {
-          const result = await write('orders', userId, lease.runId, body);
-          uploaded = true;
+          const result = object(await write('orders', userId, lease.runId, body));
+          skipped = result.saved === false;
+          uploaded = !skipped;
           return result;
         } finally {
-          await saveHealthRecord('orders', { ...record, uploaded });
+          if (!skipped) await saveHealthRecord('orders', { ...record, uploaded });
         }
       }
       case 'list':
