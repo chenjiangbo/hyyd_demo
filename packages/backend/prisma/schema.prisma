@@ -402,10 +402,13 @@ model OrderIdCardOcrAttempt {
 }
 
 model GreenPassIdCardJob {
-  orderId   Int      @id @map("order_id")
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  status    String   @default("pending") @db.VarChar(24)
-  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+  orderId            Int      @id @map("order_id")
+  order              Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status             String   @default("pending") @db.VarChar(24)
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+  reasonCode         String?  @map("reason_code")
+  modelName          String?  @map("model_name")
+  modelAttachmentIds Json?    @map("model_attachment_ids")
 
   @@map("green_pass_id_card_jobs")
 }
