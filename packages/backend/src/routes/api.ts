@@ -71,6 +71,7 @@ import { understandImage } from '../services/imageUnderstanding.js'
 import { confirmPetImageOrder, dismissPetImage } from '../services/petImageConfirmation.js'
 import { getOrderAiAutomationConfig, isImageAiEnabled } from '../services/orderAiAutomationConfig.js'
 import { originalMedicalInfo, pinganMedicalSource } from '../services/pinganMedicalMatching.js'
+import { readHealthMedical } from '../services/pinganHealthMedical.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { formatShanghaiDateTime, parseShanghaiDateTime, shanghaiDateKey } from '../time/shanghaiTime.js'
 import { isEmployeeAuthExemptPath } from '../employeeRequestAuth.js'
@@ -4280,6 +4281,7 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
           LIMIT 2`
         if (matches.length === 1) pinganMedical = matches[0].medical_info ?? originalMedicalInfo(pinganMedicalSource(matches[0].detail_json, matches[0].order_type))
       }
+      pinganMedical ??= await readHealthMedical(prisma, orderNo, data.order.sourceOrderNo, data.order.backupOrderNo)
       const registrationChannel = await findTaikangHuanyuChannelMapping(prisma, 'register_assist')
       const isTaikangRegistrationAssistance = Boolean(registrationChannel && data.order.channel === registrationChannel.huanyuChannelId)
       return reply.send({ data: { ...data, pinganMedical, isTaikangRegistrationAssistance } })

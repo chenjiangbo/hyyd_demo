@@ -5,7 +5,8 @@ import { chat } from '../llm/gatewayClient.js'
 import { pinganObject } from './pinganMysqlMainOrder.js'
 
 type Option = { id: string; name: string }
-type Source = { hospital: string; address: string; department: string; doctor: string; province: string; city: string }
+export type MedicalSource = { hospital: string; address: string; department: string; doctor: string; province: string; city: string }
+type Source = MedicalSource
 type MedicalField = { id: string | null; name: string }
 export type MedicalMatch = { hospital: MedicalField; address: MedicalField; department: MedicalField; doctor: MedicalField }
 

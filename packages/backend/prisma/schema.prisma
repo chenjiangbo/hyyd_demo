@@ -14,6 +14,9 @@ model Employee {
   wechatId                String?                  @map("wechat_id")
   taikangAccount          String?                  @map("taikang_account")
   pinganId                String?                  @unique @map("pingan_id")
+  pinganHealthUserId      String?                  @unique @db.VarChar(120) @map("pingan_health_user_id")
+  pinganHealthRuns        PinganHealthCollectionRun[]
+  pinganHealthOrders      PinganHealthOrder[]
   pinganCollectionRuns    PinganCollectionRun[]   @relation("PinganCollector")
   token                   String                   @unique
   password                String?                  @map("PASSWORD")
@@ -202,6 +205,80 @@ model PinganCollectionPage {
   @@map("pingan_collection_pages")
 }
 
+model PinganHealthCollectionRun {
+  id          String   @id @db.Uuid
+  userId      String   @db.VarChar(120) @map("user_id")
+  employeeId  Int      @map("employee_id")
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  windowStart DateTime @db.Timestamp(3) @map("window_start")
+  windowEnd   DateTime @db.Timestamp(3) @map("window_end")
+  startedAt   DateTime @db.Timestamp(3) @map("started_at")
+  completedAt DateTime? @db.Timestamp(3) @map("completed_at")
+  state       String   @db.VarChar(24)
+  orderCount  Int      @default(0) @map("order_count")
+  errorCount  Int      @default(0) @map("error_count")
+  error       String?
+  pages       PinganHealthCollectionPage[]
+  orders      PinganHealthOrder[]
+
+  @@index([employeeId, startedAt])
+  @@map("pingan_health_collection_runs")
+}
+
+model PinganHealthCollectionPage {
+  runId        String   @db.Uuid @map("run_id")
+  run          PinganHealthCollectionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  pageNum      Int      @map("page_num")
+  totalPages   Int?     @map("total_pages")
+  totalCount   Int?     @map("total_count")
+  rowCount     Int?     @map("row_count")
+  capturedAt   DateTime @db.Timestamp(3) @map("captured_at")
+  error        String?
+
+  @@id([runId, pageNum])
+  @@map("pingan_health_collection_pages")
+}
+
+model PinganHealthOrder {
+  pahOrderNo     String   @id @db.VarChar(120) @map("pah_order_no")
+  ordId          String?  @db.VarChar(120) @map("ord_id")
+  sopTaskId      String?  @db.VarChar(120) @map("sop_task_id")
+  userId         String   @db.VarChar(120) @map("user_id")
+  employeeId     Int      @map("employee_id")
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  lastRunId      String   @db.Uuid @map("last_run_id")
+  lastRun        PinganHealthCollectionRun @relation(fields: [lastRunId], references: [id], onDelete: Restrict)
+  lastFeedbackAt DateTime @db.Timestamp(3) @map("last_feedback_at")
+  firstSeenAt    DateTime @db.Timestamp(3) @map("first_seen_at")
+  lastSeenAt     DateTime @db.Timestamp(3) @map("last_seen_at")
+  listJson       Json     @map("list_json")
+  detailJson     Json?    @map("detail_json")
+  tasksJson      Json?    @map("tasks_json")
+  medicalInfo    Json?    @map("medical_info")
+  medicalFingerprint String? @map("medical_fingerprint")
+  medicalNextAttemptAt DateTime? @db.Timestamp(3) @map("medical_next_attempt_at")
+  errors         String[] @default([])
+  feedbacks      PinganHealthOrderFeedback[]
+
+  @@index([employeeId, lastFeedbackAt])
+  @@index([lastRunId])
+  @@map("pingan_health_orders")
+}
+
+model PinganHealthOrderFeedback {
+  pahOrderNo  String   @db.VarChar(120) @map("pah_order_no")
+  order       PinganHealthOrder @relation(fields: [pahOrderNo], references: [pahOrderNo], onDelete: Cascade)
+  segmentId   String   @db.VarChar(120) @map("segment_id")
+  feedbackId  String   @db.VarChar(120) @map("feedback_id")
+  taskId      String   @db.VarChar(120) @map("task_id")
+  segmentName String   @map("segment_name")
+  feedbackJson Json    @map("feedback_json")
+  capturedAt  DateTime @db.Timestamp(3) @map("captured_at")
+
+  @@id([pahOrderNo, segmentId, feedbackId])
+  @@map("pingan_health_order_feedbacks")
+}
+
 model Order {
   id                      Int                      @id @default(autoincrement())
   source                  String // 'taikang' | 'pingan'
@@ -328,10 +405,13 @@ model OrderIdCardOcrAttempt {
 }
 
 model GreenPassIdCardJob {
-  orderId   Int      @id @map("order_id")
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  status    String   @default("pending") @db.VarChar(24)
-  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+  orderId            Int      @id @map("order_id")
+  order              Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status             String   @default("pending") @db.VarChar(24)
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+  reasonCode         String?  @map("reason_code")
+  modelName          String?  @map("model_name")
+  modelAttachmentIds Json?    @map("model_attachment_ids")
 
   @@map("green_pass_id_card_jobs")
 }

@@ -14,6 +14,7 @@ import {
   setPinganStatus,
 } from '../pingan/localStore';
 import { PINGAN_INSTALL_DATE_KEY } from '../pingan/types';
+import { registerHealthCollection } from '../pinganHealth/background';
 
 console.log('[寰宇探针] Background Service Worker 已启动');
 
@@ -225,6 +226,8 @@ async function pinganBackendRequest(path: string, init: RequestInit = {}): Promi
   if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data')) throw new Error('后台响应缺少 data');
   return payload.data;
 }
+
+registerHealthCollection(pinganBackendRequest);
 
 // ─── WebSocket 连接 ──────────────────────────────────────────
 async function getTaikangUser(): Promise<TaikangUser | null> {

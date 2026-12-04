@@ -195,7 +195,7 @@ export async function listHuanyuChannels(rawSearch: unknown, currentId?: unknown
   return rows.map((row) => ({ id: String(row.id), name: String(row.name ?? '') }))
 }
 
-export async function listHuanyuChannelProducts(channelId: unknown, rawSearch: unknown, currentId?: unknown): Promise<HuanyuChannelProductOption[]> {
+export async function listHuanyuChannelProducts(channelId: unknown, rawSearch: unknown, currentId?: unknown, limit?: 'all'): Promise<HuanyuChannelProductOption[]> {
   let channel = searchTerm(channelId).slice(0, 4)
   if (!channel) return []
   if (!/^\d{4}$/.test(channel)) {
@@ -216,7 +216,7 @@ export async function listHuanyuChannelProducts(channelId: unknown, rawSearch: u
           OR (? = '' OR name LIKE CONCAT('%', ?, '%'))
         )
       ORDER BY (CASE WHEN ? != '' AND (CAST(id AS CHAR) = ? OR name = ?) THEN 0 ELSE 1 END), id
-      LIMIT 100`,
+      ${limit === 'all' ? '' : 'LIMIT 100'}`,
     [channel, current, current, current, search, search, current, current, current]
   )
   return rows.map((row) => ({

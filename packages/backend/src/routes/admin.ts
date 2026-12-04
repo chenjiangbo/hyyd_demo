@@ -57,7 +57,9 @@ import {
 const CHANNEL_BUSINESS_CONFIG = {
   green_pass: '泰康绿通',
   register_assist: '泰康挂号协助',
-  pingan: '平安好医生'
+  pingan: '平安好医生',
+  pingan_health_consult: '平安健康险二诊／检查',
+  pingan_health_medical: '平安健康险门诊／住院'
 } as const
 type ChannelBusinessKey = keyof typeof CHANNEL_BUSINESS_CONFIG
 
@@ -509,6 +511,8 @@ export function registerAdminRoutes(
            WHEN 'green_pass' THEN 1
            WHEN 'register_assist' THEN 2
            WHEN 'pingan' THEN 3
+           WHEN 'pingan_health_consult' THEN 4
+           WHEN 'pingan_health_medical' THEN 5
            ELSE 99
          END
       `

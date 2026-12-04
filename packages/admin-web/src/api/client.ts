@@ -177,7 +177,7 @@ export interface HuanyuChannelOption {
 }
 
 export interface TaikangHuanyuChannelMapping {
-  businessKey: 'green_pass' | 'register_assist' | 'pingan'
+  businessKey: 'green_pass' | 'register_assist' | 'pingan' | 'pingan_health_consult' | 'pingan_health_medical'
   businessName: string
   huanyuChannelId: string | null
   huanyuChannelName: string | null

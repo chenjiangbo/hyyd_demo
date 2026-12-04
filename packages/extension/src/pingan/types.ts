@@ -3,7 +3,7 @@ export const PINGAN_ORDER_TYPES = [
   { code: 'HOSPITALIZE_DOMESTIC', name: '国内住院' },
 ] as const;
 
-export const PINGAN_POLL_INTERVAL_MS = 5 * 60 * 1000;
+export const PINGAN_POLL_INTERVAL_MS = 30 * 60 * 1000;
 export const PINGAN_INSTALL_DATE_KEY = 'pinganCollectionStartDate';
 export const PINGAN_PAUSED_KEY = 'pinganCollectPaused';
 export const PINGAN_STATUS_KEY = 'pinganCollectionStatus';
