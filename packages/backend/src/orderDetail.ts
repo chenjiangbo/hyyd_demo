@@ -68,7 +68,13 @@ export async function saveOrderDetailBundle(
     throw new Error('详情订单归属与采集员工不一致')
   }
 
-  const saved = await prisma.order.updateMany({
+  const saved = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id=${order.id} FOR UPDATE`
+    const previous = await tx.order.findUnique({ where: { id: order.id }, select: { detailJson: true } })
+    const oldRec = (previous?.detailJson as any)?.recommendations ?? {}
+    const newRec = input.detail.recommendations ?? {}
+    const changed = ['intendHos', 'intendDept', 'intendDoc', 'comments', 'comment'].some(key => (oldRec[key] ?? '') !== (newRec[key] ?? ''))
+    const result = await tx.order.updateMany({
     where: {
       id: order.id,
       ...(input.expectedEmployeeId ? { assignedEmployeeId: input.expectedEmployeeId } : {}),
@@ -78,6 +84,13 @@ export async function saveOrderDetailBundle(
       detailJson: { ...input.detail, captureVersion: 2 } as any,
       detailFetchedAt: new Date()
     }
+    })
+    if (result.count === 1 && source === 'taikang') {
+      const pending = JSON.stringify({ hospital: '', doctor: '', department: '', status: 'pending', attempts: 0, nextAttemptAt: null })
+      if (changed) await tx.$executeRaw`UPDATE orders SET taikang_intention=${pending}::jsonb WHERE id=${order.id}`
+      else await tx.$executeRaw`UPDATE orders SET taikang_intention=${pending}::jsonb WHERE id=${order.id} AND (taikang_intention IS NULL OR (taikang_intention->>'status' = 'done' AND NOT (taikang_intention ? 'matches')))`
+    }
+    return result
   })
   if (saved.count !== 1) throw new Error('详情保存时订单归属发生变化')
   return { orderId: order.id }

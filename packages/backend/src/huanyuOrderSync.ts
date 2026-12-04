@@ -185,6 +185,7 @@ async function productByName(channelId: string, name: string): Promise<HuanyuCha
 
 function productNames(raw: JsonRecord): string[] {
   const names = [
+    ...(field(raw, 'itemName') === '专家外科病房（手术）' ? [field(raw, 'itemName')] : []),
     field(raw, 'serviceType'),
     field(raw, 'serviceItemName'),
     field(raw, 'serviceName'),

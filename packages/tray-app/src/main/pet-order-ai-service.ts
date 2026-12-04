@@ -24,7 +24,7 @@ export type PetOrderAiPanel = {
   text?: string
   title?: string
   description?: string
-  fields?: Array<{ id: string; label: string; type: 'text' | 'textarea' | 'date' | 'datetime-local' | 'select' | 'checkbox' | 'number'; value: string; placeholder: string; options?: Array<{ value: string; label: string; price?: string }>; copyable?: boolean; readOnly?: boolean; suggestion?: string; aiPrefill?: boolean; hint?: string; displayFallback?: string; originalPhone?: string }>
+  fields?: Array<{ id: string; label: string; type: 'text' | 'textarea' | 'date' | 'datetime-local' | 'select' | 'checkbox' | 'number'; value: string; placeholder: string; options?: Array<{ value: string; label: string; price?: string }>; copyable?: boolean; readOnly?: boolean; suggestion?: string; suggestionLabel?: string; aiPrefill?: boolean; hint?: string; displayFallback?: string; originalPhone?: string }>
   originalService?: string
   originalAmount?: string
   originalStatus?: string
@@ -494,10 +494,11 @@ export class PetOrderAiService {
           fields?: Record<string, string>
           intention?: Record<string, string>
           intentPending?: boolean
+          isTaikangRegistrationAssistance?: boolean
           documentNo?: string
           groupName?: string
           documentNoStatus?: 'ok' | 'not_found' | 'unavailable'
-          escortRecords?: Array<{ serviceDate?: string; escortName?: string; escortPhone?: string }>
+          escortRecords?: Array<{ serviceDate?: string; previousServiceDate?: string; escortName?: string; escortPhone?: string }>
         }
         error?: string
       }
@@ -505,7 +506,7 @@ export class PetOrderAiService {
       if (this.active?.token !== token || this.active.invalidated || this.active.formOrderNo !== orderNo) return
       const values = payload.data?.fields ?? {}
       const currentResponse = await fetch(`${config.backendUrl}/api/v1/pet/order-current?orderNo=${encodeURIComponent(orderNo)}`, { headers: { 'X-Employee-Code': config.employeeCode }, signal: AbortSignal.timeout(10_000) })
-      const currentPayload = await currentResponse.json() as { data?: { order: Record<string, string>; escorts: Array<{ id: string; escortName: string; escortPhone: string; serviceDate: string }>; pinganMedical?: PinganMedical | null }; error?: string }
+      const currentPayload = await currentResponse.json() as { data?: { order: Record<string, string>; escorts: Array<{ id: string; escortName: string; escortPhone: string; serviceDate: string }>; pinganMedical?: PinganMedical | null; isTaikangRegistrationAssistance?: boolean }; error?: string }
       if (!currentResponse.ok || !currentPayload.data) throw new Error(currentPayload.error || '读取订单当前值失败')
       if (this.active?.token !== token || this.active.invalidated || this.active.formOrderNo !== orderNo) return
       this.currentSnapshot = currentPayload.data
@@ -556,7 +557,7 @@ export class PetOrderAiService {
         const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), Number(h), Number(min), Number(sec)))
         return date.getUTCFullYear() === Number(y) && date.getUTCMonth() + 1 === Number(m) && date.getUTCDate() === Number(d) && date.getUTCHours() === Number(h) && date.getUTCMinutes() === Number(min) && date.getUTCSeconds() === Number(sec) ? normalized : ''
       })()
-      const aiEscorts = (payload.data?.escortRecords ?? []).map((record) => ({ serviceDate: record.serviceDate ?? '', escortName: record.escortName ?? '', escortPhone: record.escortPhone ?? '' }))
+      const aiEscorts = (payload.data?.escortRecords ?? []).map((record) => ({ serviceDate: record.serviceDate ?? '', previousServiceDate: record.previousServiceDate ?? '', escortName: record.escortName ?? '', escortPhone: record.escortPhone ?? '' }))
       const currentEscorts = currentPayload.data.escorts
       const matchedAi = new Map<number, number>()
       if (currentEscorts.length) currentEscorts.forEach((record, index) => {
@@ -566,9 +567,17 @@ export class PetOrderAiService {
         const candidates = aiEscorts.map((item, candidateIndex) => ({ item, candidateIndex })).filter(({ item }) => toDateTimeLocal(item.serviceDate).slice(0, 10) === date)
         if (originalMatches.length === 1 && candidates.length === 1) matchedAi.set(index, candidates[0].candidateIndex)
       })
+      if (currentEscorts.length) currentEscorts.forEach((record, index) => {
+        if (matchedAi.has(index)) return
+        const date = toDateTimeLocal(record.serviceDate).slice(0, 10)
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || currentEscorts.filter((item) => toDateTimeLocal(item.serviceDate).slice(0, 10) === date).length !== 1) return
+        const matches = aiEscorts.map((item, candidateIndex) => ({ item, candidateIndex })).filter(({ item, candidateIndex }) => ![...matchedAi.values()].includes(candidateIndex) && toDateTimeLocal(item.previousServiceDate).slice(0, 10) === date)
+        if (matches.length === 1 && !currentEscorts.some((item) => toDateTimeLocal(item.serviceDate).slice(0, 10) === toDateTimeLocal(matches[0].item.serviceDate).slice(0, 10))) matchedAi.set(index, matches[0].candidateIndex)
+      })
       if (currentEscorts.length === 1 && aiEscorts.length === 1 && !matchedAi.size && !currentEscorts[0].serviceDate && !currentEscorts[0].escortName && !currentEscorts[0].escortPhone) matchedAi.set(0, 0)
       if (currentEscorts.length) aiEscorts.forEach((record, index) => {
         if ([...matchedAi.values()].includes(index)) return
+        if (record.previousServiceDate) return
         const date = toDateTimeLocal(record.serviceDate).slice(0, 10)
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return
         if (currentEscorts.some((item) => toDateTimeLocal(item.serviceDate).slice(0, 10) === date)) return
@@ -584,7 +593,7 @@ export class PetOrderAiService {
       const hospitalCode = (id: string): string => id === 'hospitalAddress' ? 'hospital_address' : id
       const hasOrderHospitalGroup = HOSPITAL_FIELDS.some(([id]) => Boolean((current[id] ?? '').trim()))
       const hasAiHospitalGroup = HOSPITAL_FIELDS.some(([id]) => Boolean((values[hospitalCode(id)] ?? '').trim()))
-      const intention = payload.data?.intention ?? {}
+      const intention = payload.data?.intentPending ? {} : (payload.data?.intention ?? {})
       const intendedHospital = (intention.hospital ?? '').trim()
       const isArea = !/(?:医院|医 院|卫生院|卫生中心|诊所|门诊|院区)/.test(intendedHospital) && (/^(?:[^\-－]+[\-－]){1,2}[^\-－]+(?:省|市|区|县|自治州|自治区)$/.test(intendedHospital) || /^[^\-－]{2,12}(?:省|市|区|县|自治州|自治区)$/.test(intendedHospital))
       const selectedStatus = current.orderStatus || values.order_status || ''
@@ -602,13 +611,7 @@ export class PetOrderAiService {
         { id: 'amountChanged', label: '金额修改', type: 'checkbox' as const, value: 'false', placeholder: '金额修改', readOnly: cancelled },
         ...HOSPITAL_FIELDS.map(([id, label]) => ({
           id, label, type: 'text' as const,
-          ...(pinganFields ? pinganFields[id] : ['hospital', 'department', 'doctor'].includes(id)
-            ? (current[id] ?? '').trim()
-              ? merged(current[id], values[hospitalCode(id)] ?? '', resolvedNames[id] ?? '')
-              : (values[hospitalCode(id)] ?? '').trim()
-                ? { value: values[hospitalCode(id)], aiPrefill: true }
-                : { value: id === 'hospital' && isArea ? '' : (intention[id] ?? ''), hint: intention[id] && !(id === 'hospital' && isArea) ? '泰康意向' : undefined }
-            : hasOrderHospitalGroup
+          ...(pinganFields ? pinganFields[id] : hasOrderHospitalGroup
             ? { value: current[id] ?? '', suggestion: (values[hospitalCode(id)] ?? '').trim() || undefined }
             : hasAiHospitalGroup
               ? { value: values[hospitalCode(id)] ?? '', aiPrefill: Boolean(values[hospitalCode(id)]) }
@@ -616,19 +619,19 @@ export class PetOrderAiService {
           placeholder: `请输入${label}`
         })),
         ...TIME_FIELDS.map(([id, code, label]) => ({ id, label, type: 'datetime-local' as const, ...merged(toDateTimeLocal(current[id] ?? '') || (id === 'requestTime' || id === 'responseTime' ? creationTime : ''), id === 'requestTime' || id === 'responseTime' ? '' : toDateTimeLocal(values[code] ?? '')), placeholder: `请选择${label}` })),
-        { id: 'escortSummary', label: '陪诊小结', type: 'textarea' as const, ...merged(current.escortSummary ?? '', values.escort_service_summary ?? ''), placeholder: '请输入陪诊小结' },
+        { id: 'escortSummary', label: '陪诊小结', type: 'textarea' as const, ...(payload.data?.isTaikangRegistrationAssistance || currentPayload.data.isTaikangRegistrationAssistance ? { value: current.escortSummary?.trim() ? current.escortSummary : '无' } : merged(current.escortSummary ?? '', values.escort_service_summary ?? '')), placeholder: '请输入陪诊小结' },
         ...escortRecords.flatMap((record, index) => {
           const prefix = `escort-${index + 1}`
           const ai = matchedAi.has(index) ? aiEscorts[matchedAi.get(index)!] : undefined
           const prefilled = (currentEscorts.length === 0 && Boolean(aiEscorts[index])) || index >= currentEscorts.length && Boolean(ai)
           return [
-            { id: `${prefix}-date`, label: '服务日期/时间', type: 'datetime-local' as const, ...merged(prefilled ? '' : toDateTimeLocal(record.serviceDate), prefilled ? toDateTimeLocal(record.serviceDate) : toDateTimeLocal(ai?.serviceDate ?? '')), placeholder: '请选择服务日期/时间' },
+            { id: `${prefix}-date`, label: '服务日期/时间', type: 'datetime-local' as const, ...merged(prefilled ? '' : toDateTimeLocal(record.serviceDate), prefilled ? toDateTimeLocal(record.serviceDate) : toDateTimeLocal(ai?.serviceDate ?? '')), suggestionLabel: ai?.previousServiceDate ? '已改期' : undefined, placeholder: '请选择服务日期/时间' },
             { id: `${prefix}-name`, label: '陪诊人', type: 'text' as const, ...merged(prefilled ? '' : record.escortName, prefilled ? record.escortName : ai?.escortName ?? '', resolvedNames[`${prefix}-name`] ?? ''), originalPhone: currentEscorts[index]?.escortPhone, placeholder: '请输入陪诊人' },
             { id: `${prefix}-phone`, label: '陪诊电话', type: 'text' as const, ...merged(prefilled ? '' : record.escortPhone, prefilled ? record.escortPhone : ai?.escortPhone ?? ''), placeholder: '请输入陪诊电话' }
           ]
         }),
         ...unmatchedAi.flatMap((record, index) => [
-          { id: `unmatched-ai-${index}-date`, label: '服务日期/时间', type: 'text' as const, value: toDateTimeLocal(record.serviceDate), placeholder: '', readOnly: true },
+          { id: `unmatched-ai-${index}-date`, label: '服务日期/时间', type: 'text' as const, value: toDateTimeLocal(record.serviceDate), hint: record.previousServiceDate ? '已改期' : undefined, placeholder: '', readOnly: true },
           { id: `unmatched-ai-${index}-name`, label: '陪诊人', type: 'text' as const, value: record.escortName, placeholder: '', readOnly: true },
           { id: `unmatched-ai-${index}-phone`, label: '陪诊电话', type: 'text' as const, value: record.escortPhone, placeholder: '', readOnly: true }
         ])

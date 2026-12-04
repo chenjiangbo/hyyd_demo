@@ -1668,7 +1668,6 @@ function HuanyuOrderForm({
       service_start_time: 'serviceStartTime',
       appointment_success_time: 'bookingFeedbackTime',
       latest_ticket_time: 'latestTicketTime',
-      escort_service_date: 'escortServiceDate',
       registration_fee_amount: 'registrationFee',
       escort_name: 'escortName',
       escort_phone: 'escortPhone',
@@ -1775,6 +1774,7 @@ function HuanyuOrderForm({
       }
     ]
   })
+  const [escortReschedules, setEscortReschedules] = useState<Array<{ previous: string; date: string }>>([])
   const [isSaving, setIsSaving] = useState(false)
   const [isCopying, setIsCopying] = useState(false)
   const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -1882,20 +1882,9 @@ function HuanyuOrderForm({
 
         setForm((current) => mergeCandidatesIntoForm(current, candidates, matchedHospital))
 
-        let extractedEscortName = candidates.find((c) => c.fieldCode === 'escort_name' && c.candidateType === 'new_or_confirmed')?.value
-        let extractedEscortPhone = candidates.find((c) => c.fieldCode === 'escort_phone' && c.candidateType === 'new_or_confirmed')?.value
-        const extractedEscortDate = candidates.find((c) => c.fieldCode === 'escort_service_date' && c.candidateType === 'new_or_confirmed')?.value
-
-        const summaryCand = candidates.find((c) => c.fieldCode === 'escort_service_summary' && c.candidateType === 'new_or_confirmed')?.value
-        if (!extractedEscortName && summaryCand) {
-          const nameMatch = summaryCand.match(/陪诊人[：:\s]+([^\s;,；，]+)/)
-          const phoneMatch = summaryCand.match(/陪诊(?:人)?(?:联系)?电话[：:\s]+(\d{11})/i)
-          if (nameMatch) extractedEscortName = nameMatch[1].trim()
-          if (phoneMatch) extractedEscortPhone = phoneMatch[1].trim()
-        }
-
         // 1. 尝试从 escort_records 提取多次/多阶段陪诊明细列表
-        const escortRecordsCand = candidates.find((c) => c.fieldCode === 'escort_records' && c.candidateType === 'new_or_confirmed')
+        const currentOrderNo = typeof form.orderNo === 'string' ? form.orderNo.trim() : ''
+        const escortRecordsCand = candidates.find((c) => c.huanyuOrderNo === currentOrderNo && currentOrderNo && c.fieldCode === 'escort_records' && (c.candidateType === 'new_or_confirmed' || c.candidateType === 'change_candidate'))
         let rawRecords: any[] = []
         if (escortRecordsCand) {
           if (Array.isArray(escortRecordsCand.normalizedValue)) {
@@ -1959,14 +1948,40 @@ function HuanyuOrderForm({
             })
           }
 
+          const hasExistingEscort = Boolean(initialEscorts?.some(row => row.serviceDate?.trim() || row.escortName?.trim() || row.phone?.trim()) || String(initialForm.escortServiceDate || '').trim() || String(initialForm.escortName || '').trim())
+          setEscortReschedules(hasExistingEscort ? rawRecords.flatMap((item, index) => {
+            const previous = escortServiceDateInputValue(String(item.previous_service_date || item.previousServiceDate || ''))
+            const date = resolvedRows[index]?.serviceDate ?? ''
+            return previous && date && previous !== date ? [{ previous, date }] : []
+          }) : [])
+
           setEscortRows((current) => {
-            const hasUserFilled = current.length > 1 || (current.length === 1 && Boolean(current[0].escortName?.trim()))
-            if (hasUserFilled) return current
-            return resolvedRows
+            if (current.length === 0 || (current.length === 1 && !current[0].serviceDate?.trim() && !current[0].escortName?.trim() && !current[0].phone?.trim())) return resolvedRows
+            const result = [...current]
+            for (const [rowIndex, row] of resolvedRows.entries()) {
+              const date = row.serviceDate?.slice(0, 10)
+              if (!date) continue
+              const previous = escortServiceDateInputValue(String(rawRecords[rowIndex]?.previous_service_date || rawRecords[rowIndex]?.previousServiceDate || '')).slice(0, 10)
+              const previousMatches = previous ? result.map((item, index) => item.serviceDate?.slice(0, 10) === previous ? index : -1).filter((index) => index >= 0) : []
+              if (previousMatches.length === 1 && !result.some((item) => item.serviceDate?.slice(0, 10) === date)) {
+                continue
+              }
+              if (previous) continue
+              const matches = result.map((item, index) => item.serviceDate?.slice(0, 10) === date ? index : -1).filter((index) => index >= 0)
+              if (matches.length === 1 && resolvedRows.filter((item) => item.serviceDate?.slice(0, 10) === date).length === 1) {
+                const index = matches[0]
+                const existing = result[index]
+                result[index] = { ...existing, escortName: existing.escortName || row.escortName, phone: existing.phone || row.phone, escortType: existing.escortType || row.escortType, area: existing.area || row.area }
+              } else if (matches.length === 0) {
+                result.push({ ...row, id: Math.max(0, ...result.map((item) => Number(item.id) || 0)) + 1 })
+              }
+            }
+            return result
           })
 
           const firstRow = resolvedRows[0]
-          if (firstRow) {
+          const firstIsReschedule = Boolean(rawRecords[0]?.previous_service_date || rawRecords[0]?.previousServiceDate)
+          if (firstRow && !(hasExistingEscort && firstIsReschedule)) {
             setForm((current) => ({
               ...current,
               escortName: (!current.escortName || !String(current.escortName).trim()) ? (firstRow.escortName || '') : current.escortName,
@@ -1974,36 +1989,7 @@ function HuanyuOrderForm({
               escortServiceDate: (!current.escortServiceDate || !String(current.escortServiceDate).trim()) ? (firstRow.serviceDate || '') : current.escortServiceDate
             }))
           }
-        } else if (extractedEscortName || extractedEscortPhone || extractedEscortDate) {
-          let matchedEscort: HuanyuEscortOption | null = null
-          if (extractedEscortName) {
-            try {
-              const escorts = await fetchHuanyuEscorts(extractedEscortName)
-              matchedEscort = uniqueEscortByNamePhone(escorts, extractedEscortName, extractedEscortPhone || '') || null
-              if (matchedEscort) {
-                setEscortOptions((prev) => prev.some((e) => e.id === matchedEscort!.id) ? prev : [matchedEscort!, ...prev])
-              }
-            } catch {
-              // ignore
-            }
-          }
 
-          setEscortRows((current) => {
-            if (current.length === 0) return current
-            const first = current[0]
-            if (!first.escortName && extractedEscortName) {
-              return current.map((r, i) => i === 0 ? {
-                ...r,
-                escortName: matchedEscort ? matchedEscort.id : (extractedEscortName || r.escortName),
-                escortType: matchedEscort ? matchedEscort.escortType : r.escortType,
-                phone: matchedEscort?.phone || extractedEscortPhone || r.phone,
-                area: matchedEscort ? matchedEscort.area : r.area,
-                sequence: r.sequence && r.sequence.trim() ? r.sequence : '1',
-                serviceDate: escortServiceDateInputValue(extractedEscortDate || '') || r.serviceDate
-              } : r)
-            }
-            return current
-          })
         }
       })
       .catch(() => undefined)
@@ -3023,6 +3009,18 @@ function HuanyuOrderForm({
                 onChangeRows={setEscortRows}
                 aiFilledFields={aiFilledFields}
               />
+              {escortReschedules.map((item, index) => {
+                const matches = escortRows.filter(row => row.serviceDate?.slice(0, 10) === item.previous.slice(0, 10))
+                const targets = matches.length ? matches : escortRows.filter(row => Boolean(row.serviceDate?.trim()))
+                if (!targets.length) return null
+                return <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800" key={`${item.previous}:${item.date}:${index}`}>
+                  已改期：{item.previous.replace('T', ' ')} → {item.date.replace('T', ' ')}
+                  {targets.map(row => <button className="rounded border border-amber-300 bg-white px-2 py-0.5" key={row.id} type="button" onClick={() => {
+                    setEscortRows(current => current.map(existing => existing.id === row.id && existing.serviceDate === row.serviceDate ? { ...existing, serviceDate: item.date } : existing))
+                    setEscortReschedules(current => current.filter((_, i) => i !== index))
+                  }}>{matches.length === 1 ? '采用' : `采用到陪诊服务 ${row.sequence}`}</button>)}
+                </div>
+              })}
             </HuanyuFormSection>
 
             <HuanyuFormSection title="挂号费及医保信息">

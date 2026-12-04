@@ -143,12 +143,26 @@ function orderExtra(row: OrderRow): { patientName: string | null; idCardSuffix: 
   }
 }
 
+function orderPatientName(row: OrderRow): string | null {
+  const names = [orderExtra(row).patientName, text(row.customerName)].filter((name): name is string => Boolean(name))
+  return names.find(name => !/[*＊●•]/.test(name)) ?? names[0] ?? null
+}
+
 function digits(value: string): string {
   return value.replace(/\D/g, '')
 }
 
 function compact(value: string | null | undefined): string {
   return (value ?? '').toLowerCase().replace(/[\s()（）\-—_:：,.，。/\\]/g, '')
+}
+
+/** 姓名存在脱敏时逐字比较可见部分；缺失姓名不作冲突判断。 */
+export function registrationNamesCompatible(proofName: string | null | undefined, orderName: string | null | undefined): boolean {
+  const normalize = (value: string | null | undefined) => (value ?? '').replace(/\s/g, '').replace(/[＊●•]/g, '*')
+  const proof = Array.from(normalize(proofName))
+  const order = Array.from(normalize(orderName))
+  if (!proof.length || !order.length) return true
+  return proof.length === order.length && proof.every((char, index) => char === '*' || order[index] === '*' || char === order[index])
 }
 
 function includesValue(haystack: string | null | undefined, needle: string | null | undefined): boolean {
@@ -211,15 +225,14 @@ function matchOrder(row: OrderRow, proof: RegistrationProofFields): Registration
   if (proof.hospital && includesValue(row.hospital, proof.hospital)) { matchedFields.push('hospital'); score += 3 }
   if (proof.department && includesValue(row.dept, proof.department)) { matchedFields.push('department'); score += 3 }
   if (proof.doctor && includesValue(row.doctor, proof.doctor)) { matchedFields.push('doctor'); score += 2 }
-  if (proof.patientName && includesValue(extra.patientName ?? row.customerName, proof.patientName)) { matchedFields.push('patientName'); score += 3 }
-  if (proof.patientNameSuffix && extra.patientName?.endsWith(proof.patientNameSuffix)) { matchedFields.push('patientNameSuffix'); score += 1 }
+  if (proof.patientName && registrationNamesCompatible(proof.patientName, orderPatientName(row))) { matchedFields.push('patientName'); score += 3 }
   if (proof.idCardSuffix && extra.idCardSuffix === digits(proof.idCardSuffix).slice(-4)) { matchedFields.push('idCardSuffix'); score += 5 }
   if (proof.phoneSuffix && extra.phoneSuffix === digits(proof.phoneSuffix).slice(-4)) { matchedFields.push('phoneSuffix'); score += 4 }
   if (dateMatches(extra.appointmentDate, proof.appointmentDate)) { matchedFields.push('appointmentDate'); score += 3 }
   return {
     orderId: row.id,
     sourceOrderNo: row.sourceOrderNo,
-    customerName: extra.patientName ?? row.customerName,
+    customerName: orderPatientName(row) ?? row.customerName,
     customerPhone: row.customerPhone,
     hospital: row.hospital,
     department: row.dept,
@@ -262,6 +275,7 @@ export async function analyzeRegistrationProof(
     }
   }) as OrderRow[]
   const candidates = rows
+    .filter(row => registrationNamesCompatible(proof.patientName, orderPatientName(row)))
     .map(row => matchOrder(row, proof))
     .filter(candidate => candidate.score > 0)
     .sort((a, b) => b.score - a.score || a.orderId - b.orderId)
@@ -276,7 +290,7 @@ export async function analyzeRegistrationProof(
   // AI 只能在当前员工负责的订单中辅助判断。程序匹配仍然使用完整订单集，
   // 这样不会因为员工分配字段异常而漏掉程序上的强匹配；也不会把全量订单发给模型。
   const aiCandidates = rows
-    .filter(row => row.assignedEmployeeId === employeeId)
+    .filter(row => row.assignedEmployeeId === employeeId && registrationNamesCompatible(proof.patientName, orderPatientName(row)))
     .map(row => matchOrder(row, proof))
     .filter(isUsefulAnchor)
     .sort((a, b) => b.score - a.score || a.orderId - b.orderId)
@@ -461,6 +475,7 @@ export async function matchNativeRegistrationProofToOrders(
   const appRows = new Map<string, OrderRow[]>()
   const applicationScores = new Map<string, { score: number; evidence: string[] }>()
   for (const row of orders) {
+    if (!registrationNamesCompatible(proof.patientName, orderPatientName(row))) continue
     const appNo = applicationNoOf(row)
     if (!appNo) continue
     const group = appRows.get(appNo) ?? []
@@ -491,7 +506,7 @@ export async function matchNativeRegistrationProofToOrders(
         return {
           orderId: row.id,
           sourceOrderNo: row.sourceOrderNo,
-          customerName: extra.patientName ?? row.customerName,
+          customerName: orderPatientName(row) ?? row.customerName,
           serviceType: firstText(record(row.rawJson).serviceType, record(row.rawJson).service_type, record(row.detailJson).serviceType, record(row.detailJson).service_type),
           hospital: row.hospital,
           department: row.dept,

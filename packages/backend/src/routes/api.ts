@@ -1,4 +1,6 @@
 import { lookupSpecialPrice, resolveExactDictionaryName, cleanIntentText, readTaikangIntent } from '../services/specialPrice.js'
+import { findTaikangHuanyuChannelMapping } from '../taikangHuanyuChannelMapping.js'
+import { ORDER_AI_FIELD_PROMPT_VERSION } from '../llm/orderAiExtraction.js'
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { PrismaClient, Prisma } from '@prisma/client'
 import * as Minio from 'minio'
@@ -4115,6 +4117,8 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
         requires_confirmation, evidence_json, created_at
       FROM b_order_ai_field_candidates
       WHERE order_id = ${orderId} AND status = 'pending'
+        AND field_code <> 'escort_service_date'
+        AND (field_code <> 'escort_records' OR run_id IN (SELECT id FROM b_order_ai_analysis_runs WHERE prompt_version = ${ORDER_AI_FIELD_PROMPT_VERSION}))
       ORDER BY huanyu_order_no, field_code, created_at DESC, id DESC
     `
     return reply.send({ data: rows.map((row) => ({
@@ -4157,15 +4161,16 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
     if (!request.employee) return reply.status(401).send({ error: '未登录' })
     const orderNo = String(request.query.orderNo ?? '').trim()
     if (!/^[A-Za-z0-9-]{6,64}$/.test(orderNo)) return reply.status(400).send({ error: '订单号格式无效' })
-    const rows = await prisma.$queryRaw<Array<{ field_code: string; value_text: string; normalized_value_json: unknown }>>`
-      SELECT DISTINCT ON (field_code) field_code, value_text, normalized_value_json
+    const rows = await prisma.$queryRaw<Array<{ field_code: string; value_text: string; normalized_value_json: unknown; evidence_json: unknown }>>`
+      SELECT DISTINCT ON (field_code) field_code, value_text, normalized_value_json, evidence_json
       FROM b_order_ai_field_candidates
       WHERE huanyu_order_no = ${orderNo}
         AND status = 'pending'
         AND candidate_type IN ('new_or_confirmed', 'change_candidate')
+        AND (field_code <> 'escort_records' OR run_id IN (SELECT id FROM b_order_ai_analysis_runs WHERE prompt_version = ${ORDER_AI_FIELD_PROMPT_VERSION}))
         AND field_code IN ('order_status', 'hospital', 'hospital_address', 'department', 'doctor',
           'request_time', 'response_time', 'service_start_time', 'appointment_success_time', 'latest_ticket_time',
-          'escort_service_date', 'escort_name', 'escort_phone', 'escort_records', 'escort_service_summary')
+          'escort_records', 'escort_service_summary')
         AND (field_code NOT IN ('hospital', 'hospital_address', 'department', 'doctor') OR run_id = (
           SELECT run_id FROM b_order_ai_field_candidates
           WHERE huanyu_order_no = ${orderNo} AND status = 'pending'
@@ -4176,8 +4181,11 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
       ORDER BY field_code, created_at DESC, id DESC
     `
     const fields: Record<string, string> = {}
-    let escortRecords: Array<{ serviceDate: string; escortName: string; escortPhone: string }> = []
+    const sourceIds = (evidence: unknown): string[] => Array.isArray(evidence) ? evidence.flatMap(item => item && typeof item === 'object' && typeof item.sourceId === 'string' ? [item.sourceId] : []) : []
+    const hospitalSource = sourceIds(rows.find(row => row.field_code === 'hospital')?.evidence_json)[0]
+    let escortRecords: Array<{ serviceDate: string; previousServiceDate: string; escortName: string; escortPhone: string }> = []
     for (const row of rows) {
+      if (['hospital', 'hospital_address', 'department', 'doctor'].includes(row.field_code) && (!hospitalSource || !sourceIds(row.evidence_json).includes(hospitalSource))) continue
       if (row.field_code === 'escort_records') {
         let normalized = row.normalized_value_json
         if (typeof normalized === 'string') {
@@ -4193,6 +4201,7 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
             }
             return [{
               serviceDate: value('service_date', 'serviceDate'),
+              previousServiceDate: value('previous_service_date', 'previousServiceDate'),
               escortName: value('escort_name', 'escortName'),
               escortPhone: value('escort_phone', 'escortPhone')
             }]
@@ -4202,12 +4211,6 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
       }
       fields[row.field_code] = row.value_text
     }
-    if (escortRecords.length === 0 && (fields.escort_service_date || fields.escort_name || fields.escort_phone)) {
-      escortRecords = [{ serviceDate: fields.escort_service_date ?? '', escortName: fields.escort_name ?? '', escortPhone: fields.escort_phone ?? '' }]
-    }
-    delete fields.escort_service_date
-    delete fields.escort_name
-    delete fields.escort_phone
     let documentNo = ''
     let documentNoStatus: 'ok' | 'not_found' | 'unavailable' = 'ok'
     try {
@@ -4236,7 +4239,7 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
     const intentionValue = (key: string): string => cleanIntentText(intentionRec[key]) || cleanIntentText(intentionOriginal[key]) || cleanIntentText(intentionRaw[key])
     const intentRows = intentionOrder ? await prisma.$queryRaw<Array<{ taikang_intention: unknown }>>`SELECT taikang_intention FROM orders WHERE id = ${intentionOrder.id}` : []
     const storedIntention = readTaikangIntent(intentRows[0]?.taikang_intention)
-    const intention = { hospital: intentionValue('intendHos') || storedIntention?.hospital || '', department: intentionValue('intendDept') || storedIntention?.department || '', doctor: intentionValue('intendDoc') || storedIntention?.doctor || '' }
+    const intention = { hospital: storedIntention?.matches?.hospital?.id || intentionValue('intendHos') || storedIntention?.hospital || '', department: storedIntention?.matches?.department?.id || intentionValue('intendDept') || storedIntention?.department || '', doctor: storedIntention?.matches?.doctor?.id || intentionValue('intendDoc') || storedIntention?.doctor || '' }
     const intentPending = storedIntention?.status === 'pending' || storedIntention?.status === 'processing'
     const date = order?.poolEnteredAt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(order.poolEnteredAt).replace(/-/g, '') : ''
     const name = value('patientName') || order?.customerName || ''
@@ -4251,7 +4254,8 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
       ? `${date}${owner}${customerLevel}${name}${title}就医服务群${applicationNo}`
       : isStrickenCase === false && validName && applicationNo.length >= 8
         ? `${name}#${applicationNo.slice(-8)}` : ''
-    return reply.send({ data: { orderNo, fields, intention, intentPending, escortRecords, documentNo, documentNoStatus, groupName } })
+    const isTaikangRegistrationAssistance = Boolean(intentionOrder && isTaikangRegistrationAssistanceOrder({ source: 'taikang' }, intentionRaw))
+    return reply.send({ data: { orderNo, fields, intention, intentPending, escortRecords, documentNo, documentNoStatus, groupName, isTaikangRegistrationAssistance } })
   })
 
   fastify.get<{ Querystring: { orderNo?: string } }>('/api/v1/pet/order-current', async (request, reply) => {
@@ -4276,7 +4280,9 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
           LIMIT 2`
         if (matches.length === 1) pinganMedical = matches[0].medical_info ?? originalMedicalInfo(pinganMedicalSource(matches[0].detail_json, matches[0].order_type))
       }
-      return reply.send({ data: { ...data, pinganMedical } })
+      const registrationChannel = await findTaikangHuanyuChannelMapping(prisma, 'register_assist')
+      const isTaikangRegistrationAssistance = Boolean(registrationChannel && data.order.channel === registrationChannel.huanyuChannelId)
+      return reply.send({ data: { ...data, pinganMedical, isTaikangRegistrationAssistance } })
     } catch (error) {
       request.log.error({ error }, '读取远端订单失败')
       return reply.status(503).send({ error: '读取远端订单失败，请稍后重试' })

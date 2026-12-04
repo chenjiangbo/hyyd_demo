@@ -72,6 +72,7 @@ export interface PetField {
   readOnly?: boolean
   options?: Array<{ value: string; label: string; price?: string }>
   suggestion?: string
+  suggestionLabel?: string
   aiPrefill?: boolean
   originalPhone?: string
   copyable?: boolean
@@ -157,7 +158,12 @@ function Actions({ actions, onAction }: { actions: PetAction[]; onAction?: (acti
   )
 }
 
-function SelectField({ field, onFieldChange, showFullValue = false, searchable = false }: { field: PetField; onFieldChange?: PetFieldChange; showFullValue?: boolean; searchable?: boolean }): React.JSX.Element {
+function showOverflowTitle(event: React.MouseEvent<HTMLElement>, value: string): void {
+  const element = event.currentTarget
+  element.title = element.scrollWidth > element.clientWidth ? value : ''
+}
+
+function SelectField({ field, onFieldChange, searchable = false }: { field: PetField; onFieldChange?: PetFieldChange; searchable?: boolean }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState<string | null>(null)
   const [position, setPosition] = useState<React.CSSProperties>({})
@@ -168,6 +174,11 @@ function SelectField({ field, onFieldChange, showFullValue = false, searchable =
     const rect = root.current?.getBoundingClientRect()
     if (!rect) return
     const bounds = root.current?.closest('.pet-bubble--form')?.getBoundingClientRect()
+    const wideMenu = field.id === 'channelService' || field.id === 'hospital' || field.id === 'hospitalAddress'
+    const menuLeft = wideMenu && bounds ? Math.max(4, bounds.left + 8, field.id === 'channelService' ? bounds.left + 8 : rect.right - 300) : rect.left
+    const menuWidth = wideMenu
+      ? Math.min(field.id === 'channelService' ? 350 : 300, window.innerWidth - menuLeft - 4)
+      : rect.width
     const top = Math.max(4, bounds?.top ?? 0)
     const bottom = Math.min(window.innerHeight - 4, bounds?.bottom ?? window.innerHeight)
     const below = bottom - rect.bottom - 5
@@ -178,8 +189,8 @@ function SelectField({ field, onFieldChange, showFullValue = false, searchable =
     const overlay = available < 110
     const height = Math.min(190, Math.max(0, bottom - top - 8))
     setPosition(overlay
-      ? { position: 'fixed', left: rect.left, width: rect.width, maxHeight: height, top: Math.max(top + 4, Math.min(rect.bottom + 4, bottom - height - 4)) }
-      : { position: 'fixed', left: rect.left, width: rect.width, maxHeight: Math.min(190, available), ...(upward ? { top: 'auto', bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }) })
+      ? { position: 'fixed', left: menuLeft, width: menuWidth, maxHeight: height, top: Math.max(top + 4, Math.min(rect.bottom + 4, bottom - height - 4)) }
+      : { position: 'fixed', left: menuLeft, width: menuWidth, maxHeight: Math.min(190, available), ...(upward ? { top: 'auto', bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }) })
     setOpen(true)
   }
   useEffect(() => {
@@ -196,13 +207,13 @@ function SelectField({ field, onFieldChange, showFullValue = false, searchable =
   const options = [{ value: '', label: '请选择' }, ...(field.options ?? [])].filter((option) => !query?.trim() || option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return <div className="pet-bubble__search-select pet-bubble__choice-select" ref={root}>
     {searchable ? <div className="pet-bubble__editable-select">
-      <input id={field.id} name={field.id} role="combobox" aria-label={field.label} aria-autocomplete="list" aria-expanded={open} aria-controls={`${field.id}-options`} placeholder="请选择" value={open && query !== null ? query : (selected?.label ?? String(field.value))} onFocus={(event) => { if (!open) openOptions(); event.currentTarget.select() }} onClick={() => { if (!open) openOptions() }} onChange={(event) => { if (!open) openOptions(); setQuery(event.target.value) }} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Tab') setOpen(false) }} />
+      <input id={field.id} name={field.id} role="combobox" aria-label={field.label} onMouseEnter={(event) => showOverflowTitle(event, event.currentTarget.value)} aria-autocomplete="list" aria-expanded={open} aria-controls={`${field.id}-options`} placeholder="请选择" value={open && query !== null ? query : (selected?.label ?? String(field.value))} onFocus={(event) => { if (!open) openOptions(); event.currentTarget.select() }} onClick={() => { if (!open) openOptions() }} onChange={(event) => { if (!open) openOptions(); setQuery(event.target.value) }} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Tab') setOpen(false) }} />
       <span className="pet-bubble__select-chevron" aria-hidden="true" />
-    </div> : <button type="button" className="pet-bubble__select-trigger" role="combobox" aria-label={field.label} title={showFullValue && field.value ? (selected?.label ?? String(field.value)) : undefined} aria-haspopup="listbox" aria-expanded={open} aria-controls={`${field.id}-options`} onClick={() => { if (open) setOpen(false); else openOptions() }} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false) }}>
+    </div> : <button type="button" className="pet-bubble__select-trigger" role="combobox" aria-label={field.label} onMouseEnter={(event) => showOverflowTitle(event, selected?.label ?? String(field.value))} aria-haspopup="listbox" aria-expanded={open} aria-controls={`${field.id}-options`} onClick={() => { if (open) setOpen(false); else openOptions() }} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false) }}>
       <span>{selected?.label ?? (String(field.value) || '请选择')}</span><span className="pet-bubble__select-chevron" aria-hidden="true" />
     </button>}
     {open && createPortal(<div ref={optionsRoot} className="pet-bubble__search-options pet-bubble__lookup-portal" style={position} id={`${field.id}-options`} role="listbox" aria-label={field.label}>
-      {options.map((option) => <button key={option.value} type="button" role="option" aria-selected={String(field.value) === option.value} onClick={(event) => { event.preventDefault(); setOpen(false); onFieldChange?.(field.id, option.value) }}>{option.label}</button>)}
+      {options.map((option) => <button key={option.value} type="button" role="option" onMouseEnter={(event) => showOverflowTitle(event, option.label)} aria-selected={String(field.value) === option.value} onClick={(event) => { event.preventDefault(); setOpen(false); onFieldChange?.(field.id, option.value) }}>{option.label}</button>)}
     </div>, document.body)}
   </div>
 }
@@ -359,7 +370,10 @@ function Field({ field, panel, onFieldChange, onLookup }: {
     const above = rect.top - top - 5
     const upward = below < 120 && above > below
     const height = Math.max(0, Math.min(190, upward ? above : below))
-    setLookupPosition({ position: 'fixed', left: rect.left, width: rect.width, maxHeight: height, ...(upward ? { top: 'auto', bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }) })
+    const wideMenu = kind === 'hospital' || kind === 'address'
+    const menuLeft = wideMenu && bounds ? Math.max(4, bounds.left + 8, rect.right - 300) : rect.left
+    const menuWidth = wideMenu ? Math.min(300, window.innerWidth - menuLeft - 4) : rect.width
+    setLookupPosition({ position: 'fixed', left: menuLeft, width: menuWidth, maxHeight: height, ...(upward ? { top: 'auto', bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }) })
   }
   useEffect(() => {
     if (!lookupOpen) return
@@ -397,7 +411,7 @@ function Field({ field, panel, onFieldChange, onLookup }: {
   } else if (field.type === 'textarea') {
     control = <div className="pet-bubble__input-with-copy"><textarea {...common} value={String(field.value)} rows={field.id === 'groupName' ? 1 : 3} />{field.copyable && <button type="button" title="复制" disabled={!String(field.value)} onClick={() => { void navigator.clipboard?.writeText(String(field.value)) }}>复制</button>}</div>
   } else if (field.type === 'select') {
-    control = <SelectField field={field} onFieldChange={onFieldChange} showFullValue={panel.id.startsWith('order-ai:')} searchable={field.id === 'channelService' || field.id === 'orderStatus'} />
+    control = <SelectField field={field} onFieldChange={onFieldChange} searchable={field.id === 'channelService' || field.id === 'orderStatus'} />
   } else if (field.type === 'datetime-local') {
     control = <DateTimeField field={field} onFieldChange={onFieldChange} reserveCopy={panel.id.startsWith('order-ai:')} />
   } else if (field.type === 'radio') {
@@ -407,7 +421,7 @@ function Field({ field, panel, onFieldChange, onLookup }: {
   } else if (kind) {
     const selected = lookupOptions.find((option) => option.id === String(field.value) || option.name === String(field.value))
     control = <div className="pet-bubble__search-select">
-      <input {...common} title={panel.id.startsWith('order-ai:') ? (selected?.name || String(field.value) || field.displayFallback) || undefined : common.title} placeholder={`请选择或输入${field.label}`} ref={lookupInput} type="text" value={selected?.name || String(field.value) || field.displayFallback || ''} onFocus={() => {
+      <input {...common} title={undefined} onMouseEnter={(event) => showOverflowTitle(event, event.currentTarget.value)} placeholder={`请选择或输入${field.label}`} ref={lookupInput} type="text" value={selected?.name || String(field.value) || field.displayFallback || ''} onFocus={() => {
         positionLookup()
         setLookupOpen(true)
         const currentValue = String(field.value)
@@ -417,7 +431,7 @@ function Field({ field, panel, onFieldChange, onLookup }: {
       {lookupOpen && createPortal(<div className="pet-bubble__search-options pet-bubble__lookup-portal" style={lookupPosition}>
         {lookupBusy && <small>加载中…</small>}
         {!lookupBusy && lookupOptions.length === 0 && <small>{kind === 'bd' ? '无匹配项' : '无匹配项，可手动输入'}</small>}
-        {lookupOptions.map((option) => <button key={option.id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
+        {lookupOptions.map((option) => <button key={option.id} type="button" onMouseEnter={(event) => showOverflowTitle(event, option.name)} onMouseDown={(event) => event.preventDefault()} onClick={() => {
           const currentValue = String(field.value)
           if (currentValue !== option.id) onFieldChange?.(field.id, option.id, option)
           setLookupOpen(false)
@@ -438,7 +452,7 @@ function Field({ field, panel, onFieldChange, onLookup }: {
     {control}
     {orderForm && field.type !== 'checkbox' && source && <span className="pet-bubble__field-source">{source}</span>}
     {!orderForm && field.aiPrefill && <small>AI 建议</small>}
-    {field.suggestion && String(field.value).trim() !== field.suggestion.trim() && <small>AI 建议：{field.suggestion} <button type="button" onClick={() => onFieldChange?.(hospitalGroup ? `__hospital_suggestion:${field.id}` : /^escort-\d+-name$/.test(field.id) ? `__escort_name_suggestion:${field.id}` : field.id, field.suggestion!)}>填入</button></small>}
+    {field.suggestion && String(field.value).trim() !== field.suggestion.trim() && <small>{field.suggestionLabel || 'AI 建议'}：{field.type === 'datetime-local' ? field.suggestion.replace('T', ' ') : field.suggestion} <button type="button" onClick={() => onFieldChange?.(hospitalGroup ? `__hospital_suggestion:${field.id}` : /^escort-\d+-name$/.test(field.id) ? `__escort_name_suggestion:${field.id}` : field.id, field.suggestion!)}>填入</button></small>}
     {field.hint && (!orderForm || field.hint !== '泰康意向') && <small>{field.hint}</small>}
     {field.error && <small className="pet-bubble__field-error">{field.error}</small>}
   </div>
@@ -447,7 +461,7 @@ function Field({ field, panel, onFieldChange, onLookup }: {
 function UnmatchedEscortSuggestion({ index, fields, sections, onFieldChange }: { index: string; fields: Map<string, PetField>; sections: PetFormSection[]; onFieldChange?: PetFieldChange }): React.JSX.Element {
   const items = (['date', 'name', 'phone'] as const).map((key) => fields.get(`unmatched-ai-${index}-${key}`))
   return <div className="pet-bubble__unmatched-escort">
-    <strong>AI 建议（未匹配陪诊记录）</strong>
+    <strong>{items[0]?.hint === '已改期' ? '已改期（请选择对应陪诊记录）' : 'AI 建议（未匹配陪诊记录）'}</strong>
     <div className="pet-bubble__unmatched-values">{items.map((field) => field && <div key={field.id}><span>{field.label}</span><span>{String(field.value).replace('T', ' ') || '未提取'}</span></div>)}</div>
     <div className="pet-bubble__unmatched-actions">
       <SelectField field={{ id: `unmatched-target-${index}`, label: '选择对应陪诊信息', type: 'select', value: '', options: [...sections.map((section, i) => ({ value: section.id, label: `陪诊信息 ${i + 1}` })), { value: 'new', label: '新增陪诊信息' }] }} onFieldChange={(_id, value) => { if (value) onFieldChange?.(`__escort_suggestion:${index}`, value) }} />

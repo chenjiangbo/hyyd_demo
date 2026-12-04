@@ -89,6 +89,7 @@ function field(raw: JsonRecord, ...names: string[]): string | null {
 
 function productNames(raw: JsonRecord): string[] {
   return [...new Set([
+    ...(field(raw, 'itemName') === '专家外科病房（手术）' ? [field(raw, 'itemName')] : []),
     field(raw, 'serviceType'),
     field(raw, 'serviceItemName'),
     field(raw, 'serviceName'),

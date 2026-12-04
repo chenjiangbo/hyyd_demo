@@ -657,7 +657,7 @@ async function start() {
                     where: {
                       source_sourceOrderNo: { source: 'taikang', sourceOrderNo }
                     },
-                    select: { orderState: true, assignedEmployeeId: true }
+                    select: { orderState: true, assignedEmployeeId: true, rawJson: true, detailJson: true, detailFetchedAt: true }
                   })
 
                   if (pool === 'personal' && existing?.assignedEmployeeId && existing.assignedEmployeeId !== employeeId) {
@@ -698,6 +698,17 @@ async function start() {
                       continue
                     }
                     saved = await prisma.order.findUniqueOrThrow({ where: { source_sourceOrderNo: { source: 'taikang', sourceOrderNo } } })
+                    if (existing.detailFetchedAt) {
+                      const before = (existing.rawJson ?? {}) as Record<string, any>
+                      const after = rawJson as Record<string, any>
+                      const rec = ((existing.detailJson ?? {}) as Record<string, any>).recommendations ?? {}
+                      const keys = ['intendHos', 'intendDept', 'intendDoc', 'comments', 'comment']
+                      const effective = (source: Record<string, any>, key: string) => rec[key] || source.taikangRawJson?.[key] || source[key] || ''
+                      if (keys.some(key => effective(before, key) !== effective(after, key))) {
+                        const pending = JSON.stringify({ hospital: '', doctor: '', department: '', status: 'pending', attempts: 0, nextAttemptAt: null })
+                        await prisma.$executeRaw`UPDATE orders SET taikang_intention=${pending}::jsonb WHERE id=${saved.id}`
+                      }
+                    }
                   } else {
                     try {
                       saved = await prisma.$transaction(async (tx) => {

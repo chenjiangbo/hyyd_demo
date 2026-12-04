@@ -115,7 +115,6 @@ export function registerEscortFeedbackRoutes(
 
       // 若远程陪诊明细尚未落实，则读取当前寰宇订单对应的 AI 候选。
       let aiEscortName: string | null = null
-      let aiEscortDate: string | null = null
       let aiEscortPhone: string | null = null
       let aiHospital: string | null = null
       let aiDepartment: string | null = null
@@ -126,7 +125,7 @@ export function registerEscortFeedbackRoutes(
           FROM b_order_ai_field_candidates
           WHERE order_id = $1
             AND huanyu_order_no = $2
-            AND field_code IN ('escort_name', 'escort_service_date', 'escort_phone', 'hospital', 'department')
+            AND field_code IN ('escort_name', 'escort_phone', 'hospital', 'department')
             AND status != 'dismissed'
             AND TRIM(value_text) NOT IN ('', '无', '待定', '暂无', '待安排', '待分配', '未指派', '未安排', '无陪诊', '不需陪诊', '不需要陪诊')
           ORDER BY created_at DESC;
@@ -134,7 +133,6 @@ export function registerEscortFeedbackRoutes(
 
         for (const c of aiCandidates) {
           if (c.field_code === 'escort_name' && !aiEscortName) aiEscortName = c.value_text?.trim() || null
-          if (c.field_code === 'escort_service_date' && !aiEscortDate) aiEscortDate = c.value_text?.trim() || null
           if (c.field_code === 'escort_phone' && !aiEscortPhone) aiEscortPhone = c.value_text?.trim() || null
           if (c.field_code === 'hospital' && !aiHospital) aiHospital = c.value_text?.trim() || null
           if (c.field_code === 'department' && !aiDepartment) aiDepartment = c.value_text?.trim() || null
@@ -166,9 +164,7 @@ export function registerEscortFeedbackRoutes(
         }
       }
 
-      const serviceDate = dbPzr?.PZR
-        ? String(dbPzr.BBQ_FW || '').trim()
-        : (aiEscortDate || '')
+      const serviceDate = String(dbPzr?.BBQ_FW || '').trim()
       const escortPhone = dictionaryPhone || aiEscortPhone || ''
       const sourceOrderNo = order?.sourceOrderNo || remoteOrder?.sourceOrderNo || cleanOrderNo
       const huanyuOrderNo = currentHuanyuOrderNo || remoteOrder?.orderNo || ''

@@ -525,7 +525,7 @@ export function Pet(): React.JSX.Element {
       const hospital = priceHospital || (!edited.has('hospital') ? fallbackHospital || (specialIntent.panelId === pricePanelId ? specialIntent.hospital : '') : '')
       const doctor = priceDoctor || (!edited.has('doctor') ? fallbackDoctor || (specialIntent.panelId === pricePanelId ? specialIntent.doctor : '') : '')
       try {
-        const data = await window.api.petOrderDictionary('special-price', JSON.stringify({ orderNo: priceOrderNo, hospital, doctor, product: priceProduct })) as { state?: string; type?: string; price?: string; intention?: { hospital?: string; doctor?: string; department?: string; status?: string } }
+        const data = await window.api.petOrderDictionary('special-price', JSON.stringify({ orderNo: priceOrderNo, hospital, doctor, product: priceProduct })) as { state?: string; type?: string; price?: string; intention?: { hospital?: string; doctor?: string; department?: string; status?: string; matches?: Record<string, { id: string; name: string } | null> } }
         if (!active) return
         const labels: Record<string, string> = { outpatient: '门诊特殊报价', inpatient: '住院特殊报价', check: '检查加急特殊报价' }
         setSpecialPriceText(data.state === 'found' && data.type && data.price ? `${labels[data.type]}（${data.price}元）` : data.state === 'ambiguous' ? '特殊报价待核实' : '')
@@ -533,10 +533,17 @@ export function Pet(): React.JSX.Element {
         if (intent?.status === 'done') setBusinessPanel((current) => {
           if (current?.kind !== 'form' || current.id !== pricePanelId || current.submitState === 'submitting') return current
           const touched = specialPriceEdited.current.panelId === pricePanelId ? specialPriceEdited.current.fields : new Set<string>()
+          const existingHospital = String(current.fields.find(field => field.id === 'hospital')?.value ?? '')
+          const existingDepartment = String(current.fields.find(field => field.id === 'department')?.value ?? '')
+          const expectedHospital = intent.matches?.hospital
+          const expectedDepartment = intent.matches?.department
+          const hospitalCompatible = !existingHospital || [expectedHospital?.id, expectedHospital?.name, intent.hospital].includes(existingHospital)
+          const departmentCompatible = !existingDepartment || [expectedDepartment?.id, expectedDepartment?.name, intent.department].includes(existingDepartment)
           let changed = false
           const fields = current.fields.map((field) => {
             if (!['hospital', 'department', 'doctor'].includes(field.id) || field.value || field.suggestion || touched.has(field.id)) return field
-            const value = intent[field.id as 'hospital' | 'department' | 'doctor'] ?? ''
+            if (field.id !== 'hospital' && !hospitalCompatible || field.id === 'doctor' && !departmentCompatible) return field
+            const value = intent.matches?.[field.id]?.id || intent[field.id as 'hospital' | 'department' | 'doctor'] || ''
             if (!value) return field
             changed = true
             return { ...field, value, hint: '泰康意向' }

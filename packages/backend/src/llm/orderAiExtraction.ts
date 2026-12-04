@@ -2,7 +2,7 @@ import { chat } from './gatewayClient.js'
 import { WORKFLOW_EVENT_CODES, type WorkflowAnalysisEvent } from './orderBriefService.js'
 import { formatShanghaiDateTime, parseShanghaiDateTime } from '../time/shanghaiTime.js'
 
-export const ORDER_AI_FIELD_PROMPT_VERSION = 'order-fields-v7-native-message-evidence'
+export const ORDER_AI_FIELD_PROMPT_VERSION = 'order-fields-v10-escort-reschedule'
 
 export type OrderAiSourceMessage = {
   id: number
@@ -143,7 +143,6 @@ export const ORDER_AI_FIELD_DEFINITIONS: readonly OrderAiFieldDefinition[] = [
   { code: 'service_start_time', label: '启动服务时间（首次推荐医生或介入服务时间）' },
   { code: 'appointment_success_time', label: '预约反馈时间（挂号/预约成功后通知客户时间）' },
   { code: 'latest_ticket_time', label: '最晚取号时间（挂号单取号时间/就诊时段）', services: ['全流程', '全程门诊', '单次门诊', '电话问诊', 'MDT服务', '挂号协助'] },
-  { code: 'escort_service_date', label: '陪诊服务时间（挂号单看诊/陪诊时间）', services: ['全流程', '全程门诊', '单次门诊', '电话问诊', 'MDT服务', '检查加急', '住院'] },
   { code: 'registration_fee_amount', label: '挂号费金额', requiresConfirmation: true, services: ['全流程', '全程门诊', '单次门诊', '电话问诊', 'MDT服务', '挂号协助'] },
   { code: 'escort_name', label: '陪诊人员姓名', services: ['全流程', '全程门诊', '单次门诊', '电话问诊', 'MDT服务', '检查加急', '住院'] },
   { code: 'escort_phone', label: '陪诊联系电话', services: ['全流程', '全程门诊', '单次门诊', '电话问诊', 'MDT服务', '检查加急', '住院'] },
@@ -208,18 +207,20 @@ export const ORDER_AI_PROMPT_RULES = [
   '3. 启动服务时间(service_start_time)：企微或电话中，服务人员首次给客户推荐医生、医院方案或正式展开具体服务介入的时间点。',
   '4. 预约反馈时间(appointment_success_time)：挂号或预约成功后，服务人员在企微/短信/电话中向客户发送预约结果通知/挂号截图/就诊确认的时间点。',
   '5. 最晚取号时间(latest_ticket_time)：挂号单/预约凭证上载明的最晚取号时间或预约看诊时段起始时间（格式 YYYY-MM-DD HH:mm:ss）。',
-  '6. 陪诊服务时间(escort_service_date)：挂号单/预约凭证上确定的看诊/陪诊时间，统一输出 YYYY-MM-DD HH:mm:ss；原文只明确日期时，输出该日期 00:00:00，不能推测其他时间。',
+  '陪诊日期仅输出到 escort_records 的 service_date：只能依据挂号凭证或标准沟通/派单/预约通知模板中明确的就诊日期，并引用该凭证或模板的来源 ID；通话、普通聊天、可预约时间、举例、计划或待确认日期均不能作为日期依据。原文只明确日期时输出 00:00:00。无合格依据时日期留空。',
+  '有明确改期时，service_date 输出改期后的日期，previous_service_date 输出原日期；未确定或拟议的改期不能作为确定日期。',
   '【陪诊人员信息与多次/多阶段陪诊识别准则（支持门诊+检查多次陪诊）】：',
   '1. 渠道优先级铁律：若在【企业微信（企微 / wxwork）】消息中识别/派发了陪诊人员（escort_name、escort_phone），必须 100% 优先以企微中的陪诊人员信息为准（企微为官方正式协同调度渠道，具有最高权威性，直接覆盖微信中可能存在的旧/初版陪诊人）。企微未提及/未分配时，才以微信派单模板为准兜底。',
   '2. 多次/多阶段陪诊识别：同一个工单可能包含多天或多次陪诊（例如：今天普通门诊就医陪诊，次日专项检查加急陪诊，后续复诊陪诊等）。',
-  '3. 若沟通记录中涉及多次陪诊安排，必须提取 escort_records 字段，其 normalized_value 必须为 JSON 数组，数组中每一项包含：',
+  '3. 有明确就诊日期或陪诊派单时提取 escort_records；先有日期后派人时应在同一条明细中补齐，人员未确定可以为空。仅有明确证据表明同一次服务改期时更新原日期；不同日期没有明确改期关系则分别列出。normalized_value 必须为 JSON 数组，每项包含：',
   '   - sequence：序号字符串（如 "1", "2"）',
   '   - service_date：陪诊服务时间（格式 YYYY-MM-DD HH:mm:ss；原文只明确日期时填 00:00:00）',
+  '   - previous_service_date：仅有明确证据表明同一次服务从原日期改期时填写原日期，否则留空；证据必须包含原日期、新日期及明确改期表述',
   '   - escort_name：陪诊人员真实姓名',
   '   - escort_phone：陪诊人员联系电话（若未提及可为空字符串）',
   '   - service_scene：服务场景说明（如"门诊陪诊"、"检查陪诊"、"复诊陪诊"等）',
   '   同时 escort_records 的 value 输出所有陪诊安排的汇总描述文本。',
-  '4. escort_name、escort_service_date、escort_phone 保持与第 1 次陪诊（首次陪诊）信息一致，确保向下兼容。',
+  '4. escort_name、escort_phone 保持与第 1 次陪诊信息一致，确保向下兼容。',
   '5. 若沟通记录中出现了包含“渠道/订单号/就诊人/陪诊人/陪诊人电话”的标准派单/预约通知模板卡片，按上述渠道优先级提取，escort_name 与 escort_phone 置信度设为高（confidence >= 0.95），并引用对应渠道的派单消息作为证据。',
   '6. 每条“已提炼的陪诊服务小结”分别判断其所属寰宇服务单；仅在归属明确时为每条小结单独输出一条 escort_service_summary 候选，并引用该消息的来源 ID。归属不明时不输出。不要改写小结；其他仅提到陪诊小结的消息不得当作已提炼结果。',
   '6. 若在通话录音或其他非正式聊天中口头提及过其他陪诊人，一律以企微（或微信兜底）的正式派单模板为准覆盖。',
@@ -237,6 +238,7 @@ export const ORDER_AI_PROMPT_RULES = [
   '若信息不能确定属于当前服务类型，返回 ambiguous 字段候选且 requires_confirmation=true；不得输出自动流转事件。',
   '金额、诊断、ICD10 必须 requires_confirmation=true。',
   '【医院、科室、医生提取与缺失规范（极其重要）】：',
+  '同一寰宇订单只能输出一组医院、医院地址、科室和医生；即使多次就诊也必须属于同一家医院和同一医生。整组字段必须有同一条素材作为共同证据，不得拼接不同素材；素材未明确的字段不输出。',
   '1. 多个备选方案(recommended_schemes)：仅当服务专员在沟通中明确向客户推荐/提出了一个或多个医院、科室、医生组合时提取；客户单方面表达的偏好、尚未确定的讨论以及模型自行推荐都不算专员推荐。normalized_value 必须是数组，每项为 { province, city, hospital, department, doctor, evidence_source_id }，没有明确提到的字段填空字符串。不同医院或不同医生的方案分别成项，不要合并；每项都必须有对应来源 ID。若没有明确推荐，绝不输出该候选。',
   '2. 缺失与未定信息全量置空原则：若沟通记录中未提及、或者处于“未定、待商量、不知道去哪、不确定挂哪个、随便哪个医生都行”等状态，绝不要生成该字段候选！严禁输出任何“未明确”、“未知”、“暂无”、“待定”、“无”、“待确认”、“不详”、“/”等占位词。',
   '3. 最终确认医院(hospital)：必须结合就医城市与上下文，直接输出在中国国家卫健委官方注册挂牌的标准官方全称（例：客户说“北京协和/协和医院”，必须规范输出为“中国医学科学院北京协和医院”；说“北医三院”，输出为“北京大学第三医院”；说“宣武医院”，输出为“首都医科大学宣武医院”；说“301医院”，输出为“中国人民解放军总医院”）。绝对不得输出口语简称或未带官方前缀的简写。',
@@ -357,9 +359,38 @@ function normalizeEscortRecordsDateTime(value: unknown): unknown {
   })
 }
 
-function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefinition>, huanyuOrderNos: Set<string>): OrderAiFieldCandidate[] {
+export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefinition>, huanyuOrderNos: Set<string>, messages: OrderAiSourceMessage[]): OrderAiFieldCandidate[] {
+  const sources = new Map(messages.map((message) => [message.sourceRef ?? `消息#${message.id}`, message]))
+  const datePatternFor = (date: string): RegExp | null => {
+    const match = date.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (!match) return null
+    const [, year, month, day] = match
+    return new RegExp(`${year}\\s*[-/.年]\\s*0?${Number(month)}\\s*[-/.月]\\s*0?${Number(day)}(?:日|号)?(?!\\d)`)
+  }
+  const uncertain = /待确认|尚未确定|未确定|未确认|待定|拟定|计划|可能|预计|可预约|备选|例如|举例|拟改|拟调整|暂定/
+  const dateLines = (date: string, sourceId: string): string[] => {
+    const message = sources.get(sourceId)
+    const pattern = datePatternFor(date)
+    if (!message || !pattern) return []
+    const content = message.contentText
+    const proof = message.messageKind === 'registration_proof' && !content.includes('独立就诊签到记录素材')
+    const template = /(?:渠道|订单号|申请号)/.test(content) && /(?:就诊人|客户|患者)/.test(content) && /(?:就诊|看诊|预约|服务)(?:日期|时间)/.test(content)
+    if (!proof && !template) return []
+    if (/(?:就诊|看诊|陪诊|预约|日期|改期)(?:日期|时间|状态)?\s*[：:]\s*(?:待确认|未确认|待定|暂定)/.test(content)) return []
+    return content.split(/[\n；;]/).filter(line => {
+      if (uncertain.test(line)) return false
+      const match = pattern.exec(line)
+      if (!match) return false
+      const prefix = line.slice(0, match.index)
+      return /(?:就诊|看诊|陪诊|服务|预约)(?:日期|时间|时段)\s*[：:=]?\s*(?:从|为|是)?\s*$/.test(prefix) || /(?:改期至|改期到|改期为|改到|改为|改至|更改为|调整到|调整为|调整至)\s*[：:=]?\s*$/.test(prefix)
+    })
+  }
+  const supportedDate = (date: string, evidence: Array<{ sourceId: string }>): boolean => {
+    return evidence.some(({ sourceId }) => dateLines(date, sourceId).length > 0)
+  }
   if (!Array.isArray(raw)) return []
   const latest = new Map<string, OrderAiFieldCandidate>()
+  const hospitalCandidates: OrderAiFieldCandidate[] = []
   const summaries: OrderAiFieldCandidate[] = []
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
@@ -369,9 +400,7 @@ function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefi
     const fieldCode = stringValue(record.field_code)
     const definition = fieldCode ? allowed.get(fieldCode) : null
     const rawValue = stringValue(record.value)
-    const value = fieldCode === 'escort_service_date' && rawValue
-      ? normalizeEscortServiceDateTime(rawValue)
-      : rawValue
+    const value = rawValue
     if (!definition || !value) continue
     // 拦截任何占位废词，严禁进入候选池与下游业务流程
     if (/^(未明确|未知|暂无|无|待定|待确认|不详|空|none|null|undefined|\/|-)$/i.test(value.trim())) {
@@ -402,6 +431,41 @@ function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefi
     }
     if (fieldCode === 'escort_records') {
       normalizedValue = normalizeEscortRecordsDateTime(normalizedValue)
+      if (Array.isArray(normalizedValue)) normalizedValue = normalizedValue.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+        const row = item as Record<string, unknown>
+        const date = stringValue(row.service_date ?? row.serviceDate)
+        const time = date?.match(/^\d{4}-\d{2}-\d{2}\s+(\d{2}):(\d{2})(?::(\d{2}))?/)
+        const hasTimeEvidence = time && evidence.some(({ sourceId }) => {
+          const pattern = datePatternFor(date!)
+          const timePattern = new RegExp(`^\\s*(?:[T ]|[（(]){0,3}0?${Number(time[1])}[:：]${time[2]}(?:[:：]${time[3] ?? '00'})?(?:\\D|$)`)
+          const lines = dateLines(date!, sourceId)
+          if (!pattern || !lines.length) return false
+          if (lines.some(line => { const match = pattern.exec(line); return match && timePattern.test(line.slice(match.index + match[0].length)) })) return true
+          const content = sources.get(sourceId)?.contentText ?? ''
+          const dates = content.match(/\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}(?:日|号)?/g) ?? []
+          const labeledTimes = content.split(/[\n；;]/).flatMap(line => {
+            if (uncertain.test(line)) return []
+            const match = line.match(/(?:就诊|看诊|陪诊|服务|预约)(?:时间|时段)\s*[：:=]\s*(\d{1,2}[:：]\d{2}(?::\d{2})?)(?:\D|$)/)
+            return match ? [match[1]] : []
+          })
+          return dates.length === 1 && labeledTimes.length === 1 && timePattern.test(labeledTimes[0])
+        })
+        const previous = stringValue(row.previous_service_date ?? row.previousServiceDate)
+        const hasChangeEvidence = previous && date && evidence.some(({ sourceId }) => {
+          const source = sources.get(sourceId)
+          const oldPattern = datePatternFor(previous)
+          const newPattern = datePatternFor(date)
+          if (!source || !oldPattern || !newPattern || uncertain.test(source.contentText) || !supportedDate(previous, [{ sourceId }]) || !supportedDate(date, [{ sourceId }])) return false
+          const oldMatch = oldPattern.exec(source.contentText)
+          if (!oldMatch) return false
+          const afterOld = source.contentText.slice(oldMatch.index + oldMatch[0].length)
+          const newMatch = newPattern.exec(afterOld)
+          if (!newMatch) return false
+          return /改期|改到|改为|改至|更改为|调整到|调整为|调整至/.test(afterOld.slice(0, newMatch.index))
+        })
+        return { ...row, ...(date && !supportedDate(date, evidence) ? { service_date: '', serviceDate: '' } : time && !hasTimeEvidence ? { service_date: `${date!.slice(0, 10)} 00:00:00`, serviceDate: '' } : {}), ...(!hasChangeEvidence ? { previous_service_date: '', previousServiceDate: '' } : {}) }
+      })
     }
     if (fieldCode === 'recommended_schemes') {
       if (!Array.isArray(normalizedValue)) continue
@@ -421,91 +485,41 @@ function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefi
       huanyuOrderNo,
       fieldCode: fieldCode!,
       fieldLabel: definition.label,
-      value: fieldCode === 'escort_service_summary' ? value : value.slice(0, 2000),
+      value: fieldCode === 'escort_records' && Array.isArray(normalizedValue)
+        ? JSON.stringify(normalizedValue).slice(0, 2000)
+        : fieldCode === 'escort_service_summary' ? value : value.slice(0, 2000),
       normalizedValue,
       candidateType,
       confidence,
       requiresConfirmation: definition.requiresConfirmation || record.requires_confirmation === true || candidateType !== 'new_or_confirmed',
       evidence
     }
-    if (fieldCode === 'escort_service_summary') summaries.push(candidate)
+    if (['hospital', 'hospital_address', 'department', 'doctor'].includes(fieldCode!)) hospitalCandidates.push(candidate)
+    else if (fieldCode === 'escort_service_summary') summaries.push(candidate)
     else latest.set(`${huanyuOrderNo}:${fieldCode}`, candidate)
   }
 
-  // 1. 若提取到了多笔/多阶段 escort_records，自动将第 1 笔填充到 escort_name / escort_service_date / escort_phone，
-  // 确保旧系统视图与下游定时提醒服务无缝兼容。
-  const escortRecordsCand = [...latest.values()].find((candidate) => candidate.fieldCode === 'escort_records')
-  if (escortRecordsCand && Array.isArray(escortRecordsCand.normalizedValue) && escortRecordsCand.normalizedValue.length > 0) {
-    const first = escortRecordsCand.normalizedValue[0] as Record<string, unknown>
-    const firstEscortName = stringValue(first.escort_name || first.escortName)
-    const firstEscortPhone = stringValue(first.escort_phone || first.escortPhone)
-    const firstEscortDate = stringValue(first.service_date || first.serviceDate)
-
-    if (firstEscortName && ![...latest.values()].some((candidate) => candidate.huanyuOrderNo === escortRecordsCand.huanyuOrderNo && candidate.fieldCode === 'escort_name') && allowed.has('escort_name')) {
-      latest.set(`${escortRecordsCand.huanyuOrderNo}:escort_name`, {
-        huanyuOrderNo: escortRecordsCand.huanyuOrderNo,
-        fieldCode: 'escort_name',
-        fieldLabel: allowed.get('escort_name')!.label,
-        value: firstEscortName,
-        normalizedValue: firstEscortName,
-        candidateType: escortRecordsCand.candidateType,
-        confidence: escortRecordsCand.confidence,
-        requiresConfirmation: false,
-        evidence: escortRecordsCand.evidence
-      })
+  for (const orderNo of huanyuOrderNos) {
+    const group = hospitalCandidates.filter(candidate => candidate.huanyuOrderNo === orderNo)
+    const best = (items: OrderAiFieldCandidate[]): OrderAiFieldCandidate | undefined => {
+      if (!items.length) return undefined
+      const highest = Math.max(...items.map(item => item.confidence))
+      const winners = items.filter(item => item.confidence === highest)
+      if (new Set(winners.map(item => item.value.trim())).size > 1) return undefined
+      return [...winners].sort((a, b) => {
+        const support = (item: OrderAiFieldCandidate) => group.filter(other => other.evidence.some(e => e.sourceId === item.evidence[0]?.sourceId)).length
+        return support(b) - support(a)
+      })[0]
     }
-    if (firstEscortPhone && ![...latest.values()].some((candidate) => candidate.huanyuOrderNo === escortRecordsCand.huanyuOrderNo && candidate.fieldCode === 'escort_phone') && allowed.has('escort_phone')) {
-      latest.set(`${escortRecordsCand.huanyuOrderNo}:escort_phone`, {
-        huanyuOrderNo: escortRecordsCand.huanyuOrderNo,
-        fieldCode: 'escort_phone',
-        fieldLabel: allowed.get('escort_phone')!.label,
-        value: firstEscortPhone,
-        normalizedValue: firstEscortPhone,
-        candidateType: escortRecordsCand.candidateType,
-        confidence: escortRecordsCand.confidence,
-        requiresConfirmation: false,
-        evidence: escortRecordsCand.evidence
-      })
-    }
-    if (firstEscortDate && ![...latest.values()].some((candidate) => candidate.huanyuOrderNo === escortRecordsCand.huanyuOrderNo && candidate.fieldCode === 'escort_service_date') && allowed.has('escort_service_date')) {
-      latest.set(`${escortRecordsCand.huanyuOrderNo}:escort_service_date`, {
-        huanyuOrderNo: escortRecordsCand.huanyuOrderNo,
-        fieldCode: 'escort_service_date',
-        fieldLabel: allowed.get('escort_service_date')!.label,
-        value: firstEscortDate,
-        normalizedValue: firstEscortDate,
-        candidateType: escortRecordsCand.candidateType,
-        confidence: escortRecordsCand.confidence,
-        requiresConfirmation: false,
-        evidence: escortRecordsCand.evidence
-      })
-    }
-  } else if (![...latest.values()].some((candidate) => candidate.fieldCode === 'escort_records') && allowed.has('escort_records')) {
-    // 2. 反向兼容：若仅提取了单值 escort_name / escort_service_date，自动包装成只有 1 项的 escort_records
-    const singleName = [...latest.values()].find((candidate) => candidate.fieldCode === 'escort_name')
-    const singleDate = [...latest.values()].find((candidate) => candidate.fieldCode === 'escort_service_date')
-    const singlePhone = [...latest.values()].find((candidate) => candidate.fieldCode === 'escort_phone' && candidate.huanyuOrderNo === singleName?.huanyuOrderNo)
-    if (singleName && singleName.value) {
-      latest.set(`${singleName.huanyuOrderNo}:escort_records`, {
-        huanyuOrderNo: singleName.huanyuOrderNo,
-        fieldCode: 'escort_records',
-        fieldLabel: allowed.get('escort_records')!.label,
-        value: `陪诊人: ${singleName.value}${singleDate ? `，服务日期: ${singleDate.value}` : ''}`,
-        normalizedValue: [{
-          sequence: '1',
-          service_date: singleDate?.value || '',
-          escort_name: singleName.value,
-          escort_phone: singlePhone?.value || '',
-          service_scene: '门诊陪诊'
-        }],
-        candidateType: singleName.candidateType,
-        confidence: singleName.confidence,
-        requiresConfirmation: false,
-        evidence: singleName.evidence
-      })
+    const hospital = best(group.filter(candidate => candidate.fieldCode === 'hospital'))
+    const source = hospital?.evidence[0]?.sourceId
+    if (!hospital || !source) continue
+    latest.set(`${orderNo}:hospital`, hospital)
+    for (const code of ['hospital_address', 'department', 'doctor']) {
+      const candidate = best(group.filter(item => item.fieldCode === code && item.evidence.some(e => e.sourceId === source)))
+      if (candidate) latest.set(`${orderNo}:${code}`, candidate)
     }
   }
-
   return [...latest.values(), ...summaries]
 }
 
@@ -565,7 +579,7 @@ export async function extractOrderServiceFields(input: {
   const result = await chat([{ role: 'system', content: system }, { role: 'user', content: user }], { temperature: 0, maxTokens: 10000, model: input.model, provider: input.provider })
   const parsed = parseObject(result.content)
   const directRefs = new Set(input.directEscortSummary?.sourceRefs ?? (input.directEscortSummary ? [input.directEscortSummary.sourceRef] : []))
-  const normalized = normalizeCandidates(parsed.field_candidates, allowedMap, new Set((input.huanyuOrders ?? []).map((order) => order.orderNo)))
+  const normalized = normalizeCandidates(parsed.field_candidates, allowedMap, new Set((input.huanyuOrders ?? []).map((order) => order.orderNo)), input.messages)
     .filter((candidate) => !(input.directEscortSummary && candidate.fieldCode === 'escort_service_summary' && candidate.huanyuOrderNo === input.directEscortSummary.huanyuOrderNo))
     .map((candidate) => candidate.fieldCode === 'escort_service_summary' ? { ...candidate, evidence: candidate.evidence.filter((item) => !directRefs.has(item.sourceId)) } : candidate)
   const candidates = addDirectEscortSummary(mergeAssignedEscortSummaries(normalized, input.messages), input.directEscortSummary)
