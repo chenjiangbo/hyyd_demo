@@ -137,19 +137,43 @@ export function healthPatient(detail: unknown) {
   const k = section(detail, 'KHXX')
   const g = section(detail, 'GHXX')
   const req = section(detail, 'XQXX')
-  const note = [req.entrustment, section(detail, 'JYXX').entrustment, q.remark].map(txt).find(Boolean) ?? ''
+  const medical = section(detail, 'JYXX')
+  const application = section(detail, 'SQXX')
+  const explanation = section(detail, 'XQSM')
+  const contact = section(detail, 'LXR')
+  const entrustment = [req.entrustment, medical.entrustment, q.remark].map(txt).find(Boolean)
+  const remark = [req.description, q.description, explanation.remark, req.remark, medical.remark].map(txt).find(Boolean)
+  const note = [entrustment, remark].filter(Boolean).join('\n')
   const actual = /实际\s*(?:就诊人|使用人)|就诊人\s*(?:姓名|证件|联系|电话)/.test(note)
-  const named = (key: string) => note.match(new RegExp(`(?:实际\\s*)?(?:就诊人|使用人)\\s*(?:${key})\\s*[:：]\\s*([^①-⑳\\n；;，,]+?)(?=\\s*(?:就诊人|使用人)\\s*(?:姓名|证件|身份证|联系|电话|手机)|[①-⑳\\n；;，,]|$)`))?.[1]
+  const named = (key: string) => note.match(new RegExp(`(?:实际\\s*)?(?:就诊人|使用人)\\s*(?:${key})\\s*[:：]\\s*([^①-⑳\\n；;，,]+?)(?=\\s*(?:实际\\s*)?(?:就诊人|使用人)\\s*(?:姓名|证件|身份证|联系|电话|手机|性别|年龄)|[①-⑳\\n；;，,]|$)`))?.[1]?.trim()
   const phone = actual ? named('联系电话|手机号码|手机号|电话') : g.phone || k.phone || q.phone
   const document = actual ? named('证件号码|证件号|身份证号码|身份证号') : g.idNum || k.idNum || q.idNum
   const name = actual ? named('姓名') : g.name || k.name || k.customerName || q.name || req.useCustomerName
+  const sex = actual ? named('性别')
+    : [g.clientSex, g.sex, req.useCustomerSex, k.sex, q.sex, application.useCustomerSex, explanation.useCustomerSex]
+      .map(value => usable(value, 10)).find(Boolean)
+  const age = (actual ? [named('年龄')]
+    : [g.clientAge, g.age, req.useCustomerAge, k.age, q.age, application.useCustomerAge, explanation.useCustomerAge])
+    .map(value => txt(value).replace(/\s*岁$/, '')).find(value => /^\d{1,3}$/.test(value))
+  const family = [contact, req, application, q].map(block => ({
+    name: usable(block.contactCustomerName || block.contactName, 50),
+    phone: usable(block.contactCustomerPhone || block.contactPhone, 18),
+    relation: usable(block.withUserRelation, 50)
+  })).find(block => block.name || block.phone)
+  const demand = [req, q, application, explanation]
+  const disease = [...demand.map(block => block.confirmDisease), ...demand.map(block => block.diseaseDesc)]
+    .map(value => usable(value, 100)).find(Boolean)
   return {
     JZR_XM: usable(name, 50),
     JZR_LXDH: usable(phone, 18),
     JZR_ZJHM: usable(document, 50),
     JZR_ZJLX: actual ? (/^\d{17}[0-9Xx]$/.test(txt(document)) ? '身份证' : null) : usable(g.idType || k.idType || q.idType, 30),
-    JZR_XB: actual ? null : usable(g.sex || k.sex || q.sex, 10),
-    JZR_NL: actual || !/^\d{1,3}$/.test(txt(g.age || k.age || q.age)) ? null : Number(g.age || k.age || q.age),
+    JZR_XB: usable(sex, 10),
+    JZR_NL: age === undefined ? null : Number(age),
+    JZR_JSMC: family?.name ?? null,
+    JZR_JSGX: family?.relation ?? null,
+    JZR_JSLXFS: family?.phone ?? null,
+    JZR_JB: disease ?? null,
     JZR_BZ: note.slice(0, 2000) || null
   }
 }

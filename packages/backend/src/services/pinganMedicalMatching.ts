@@ -67,9 +67,10 @@ async function choose(kind: string, input: string, options: Option[], context: S
   return typeof id === 'string' ? candidates.find(o => o.id === id) ?? null : null
 }
 
-export async function matchPinganMedical(source: Source): Promise<MedicalMatch> {
+export async function matchPinganMedical(source: Source, preferExactDoctor = false): Promise<MedicalMatch> {
   const result = originalMedicalInfo(source)
-  if (source.doctor && await isPinganDoctorFullName(source.doctor)) result.doctor.name = source.doctor
+  const doctor = pinganDoctorName(source.doctor)
+  if (doctor && !preferExactDoctor && await isPinganDoctorFullName(doctor)) result.doctor.name = doctor
   if (!source.hospital) return result
   // Substring search can miss abbreviated names; fall back to the complete dictionary for candidate selection.
   const hospitals = await listHuanyuHospitals('')
@@ -78,7 +79,14 @@ export async function matchPinganMedical(source: Source): Promise<MedicalMatch> 
   const hospitalId = result.hospital.id
   if (source.address) result.address = await choose('医院地址', source.address, await listHuanyuHospitalAddresses(hospitalId, ''), source) ?? result.address
   if (source.department) result.department = await choose('科室', source.department, await listHuanyuHospitalDepartments(hospitalId, ''), source) ?? result.department
-  if (result.doctor.name && result.department.id) result.doctor = await choose('医生', result.doctor.name, await listHuanyuHospitalDoctors(hospitalId, result.department.id, ''), source) ?? result.doctor
+  if (result.department.id && (preferExactDoctor ? doctor : result.doctor.name)) {
+    const doctors = await listHuanyuHospitalDoctors(hospitalId, result.department.id, '')
+    const exact = preferExactDoctor ? doctors.filter(option => normal(option.name) === normal(doctor)) : []
+    if (exact.length === 1) result.doctor = exact[0]
+    else if (result.doctor.name || (preferExactDoctor && await isPinganDoctorFullName(doctor))) {
+      result.doctor = await choose('医生', doctor, doctors, source) ?? { id: null, name: doctor }
+    }
+  }
   return result
 }
 

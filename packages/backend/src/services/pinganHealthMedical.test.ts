@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { healthMedicalSource } from './pinganHealthMedical.js'
+import { healthMedicalSource, preserveHealthMedicalSource } from './pinganHealthMedical.js'
 
 const detail = {
   infos: [
@@ -48,4 +48,20 @@ test('uses a matching feedback address as evidence when the hospital name is abs
   const unknown = healthMedicalSource(detail, list, { reports: { appointmentHospitalAddress: '未知地址' } })
   assert.equal(unknown.hospital, '')
   assert.equal(unknown.department, '')
+})
+
+test('keeps the nested actual hospital and the unmatched doctor original', () => {
+  const source = healthMedicalSource(detail, list, { reports: {
+    actualAppointmentHospitalDepartment: {
+      hospitalName: '乙医院', departmentName: '乙科室', hospitalInfo: { address: '乙院区地址' }
+    },
+    doctorName: '李晓'
+  } })
+  const medical = preserveHealthMedicalSource(source)
+  assert.deepEqual(medical.hospital, { id: null, name: '乙医院', originalName: '乙医院' })
+  assert.deepEqual(medical.address, { id: null, name: '乙院区地址', originalName: '乙院区地址' })
+  assert.deepEqual(medical.department, { id: null, name: '乙科室', originalName: '乙科室' })
+  assert.deepEqual(medical.doctor, { id: null, name: '李晓', originalName: '李晓' })
+  assert.deepEqual(preserveHealthMedicalSource({ ...source, doctor: '主任医师' }).doctor,
+    { id: null, name: '', originalName: '主任医师' })
 })

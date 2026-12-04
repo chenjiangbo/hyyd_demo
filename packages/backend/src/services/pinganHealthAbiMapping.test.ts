@@ -47,10 +47,45 @@ test('outpatient feedback beats fee and cancelled orders use the requested diffi
 
 test('explicit alternate patient leaves absent fields empty', () => {
   const patient = healthPatient({ infos: [
-    section('GHXX', { name: '投保人', phone: '13900000000' }),
+    section('GHXX', { name: '投保人', phone: '13900000000', clientSex: '女', clientAge: '52' }),
     section('XQXX', { entrustment: '团单权益，实际就诊人①就诊人姓名：测试患者②就诊人证件号：11010120000101001X' })
   ] })
   assert.equal(patient.JZR_XM, '测试患者')
   assert.equal(patient.JZR_ZJHM, '11010120000101001X')
   assert.equal(patient.JZR_LXDH, null)
+  assert.equal(patient.JZR_XB, null)
+  assert.equal(patient.JZR_NL, null)
+})
+
+test('maps outpatient demographics, contact, disease and the two separate note fields', () => {
+  const patient = healthPatient({ infos: [
+    section('GHXX', { clientSex: '男', clientAge: '48' }),
+    section('XQXX', {
+      useCustomerSex: '女', useCustomerAge: '49', contactCustomerName: '测试联系人',
+      contactCustomerPhone: '13900000000', diseaseDesc: '疾病描述', entrustment: '委托事项', description: '备注'
+    }),
+    section('SQXX', { confirmDisease: '确诊疾病' })
+  ] })
+  assert.equal(patient.JZR_XB, '男')
+  assert.equal(patient.JZR_NL, 48)
+  assert.equal(patient.JZR_JSMC, '测试联系人')
+  assert.equal(patient.JZR_JSLXFS, '13900000000')
+  assert.equal(patient.JZR_JSGX, null)
+  assert.equal(patient.JZR_JB, '确诊疾病')
+  assert.equal(patient.JZR_BZ, '委托事项\n备注')
+})
+
+test('keeps contact relationship and uses explicitly named alternate patient demographics', () => {
+  const patient = healthPatient({ infos: [
+    section('LXR', { contactCustomerName: '测试联系人', contactCustomerPhone: '13900000000', withUserRelation: '母亲' }),
+    section('QYXX', { remark: '实际就诊人①就诊人姓名：测试患者②就诊人性别：女③就诊人年龄：12岁', description: '补充备注' }),
+    section('XQSM', { diseaseDesc: '疾病描述' })
+  ] })
+  assert.equal(patient.JZR_XM, '测试患者')
+  assert.equal(patient.JZR_XB, '女')
+  assert.equal(patient.JZR_NL, 12)
+  assert.equal(patient.JZR_JSGX, '母亲')
+  assert.equal(patient.JZR_JB, '疾病描述')
+  assert.ok(patient.JZR_BZ)
+  assert.match(patient.JZR_BZ, /12岁\n补充备注$/)
 })

@@ -24,17 +24,22 @@ export function healthMedicalSource(detail: unknown, list: unknown, feedback: un
     address: first(q.hospitalAddress, compatible(service.hospitalName) ? service.hospitalAddress : '', compatible(cp.hospitalName) ? cp.hospitalAddress : ''),
     department: first(request.departmentName, medical.departmentName, q.departmentName, q.hospitalDepartmentName,
       compatible(service.hospitalName) ? service.departmentName : '', compatible(cp.hospitalName) ? cp.hospitalDepartmentName : ''),
-    doctor: pinganDoctorName(first(request.doctorName, medical.doctorName, medical.managerDoctorName,
-      compatible(service.hospitalName) ? service.managerDoctorName : '')),
+    doctor: first(request.doctorName, medical.doctorName, medical.managerDoctorName,
+      compatible(service.hospitalName) ? service.managerDoctorName : ''),
     province: text(row.hospitalProvinceDesc),
     city: text(row.hospitalCityDesc)
   }
   const f = object(object(feedback).reports)
   if (healthCancelled({ listJson: list, detailJson: detail, feedback })) return demand
-  const hospital = first(f.actualAppointmentHospitalName, f.appointmentHospitalName, f.hospitalName)
-  const address = first(f.actualAppointmentHospitalAddress, f.appointmentHospitalAddress)
-  const department = first(f.actualAppointmentHospitalDepartment, f.appointmentHospitalDepartment)
-  const doctor = pinganDoctorName(first(f.actualAppointmentDoctorName, f.appointmentDoctorName, f.doctorName))
+  const actualDepartment = object(f.actualAppointmentHospitalDepartment)
+  const appointmentDepartment = object(f.appointmentHospitalDepartment)
+  const hospitalInfo = object(actualDepartment.hospitalInfo ?? appointmentDepartment.hospitalInfo)
+  const hospital = first(f.actualAppointmentHospitalName, actualDepartment.hospitalName, f.appointmentHospitalName,
+    appointmentDepartment.hospitalName, hospitalInfo.hospitalName, f.hospitalName)
+  const address = first(f.actualAppointmentHospitalAddress, f.appointmentHospitalAddress, hospitalInfo.address)
+  const department = first(actualDepartment.departmentName, f.actualAppointmentHospitalDepartment,
+    appointmentDepartment.departmentName, f.appointmentHospitalDepartment)
+  const doctor = first(f.actualAppointmentDoctorName, f.appointmentDoctorName, f.doctorName)
   if (!hospital && !address && !department && !doctor) return demand
 
   // When feedback omits the hospital, an identical address can establish the match.
@@ -45,8 +50,23 @@ export function healthMedicalSource(detail: unknown, list: unknown, feedback: un
     address: address || (hospitalMatches ? demand.address : ''),
     department: effectiveDepartment,
     doctor: doctor || (hospitalMatches && same(effectiveDepartment, demand.department) ? demand.doctor : ''),
-    province: hospitalMatches ? demand.province : '',
-    city: hospitalMatches ? demand.city : ''
+    province: first(hospitalInfo.provinceName, hospitalMatches ? demand.province : ''),
+    city: first(hospitalInfo.cityName, hospitalMatches ? demand.city : '')
+  }
+}
+
+type HealthMedicalMatch = { [K in keyof MedicalMatch]: MedicalMatch[K] & { originalName: string } }
+
+export function preserveHealthMedicalSource(source: MedicalSource, matched: MedicalMatch = originalMedicalInfo(source)): HealthMedicalMatch {
+  return {
+    hospital: { ...matched.hospital, originalName: source.hospital },
+    address: { ...matched.address, originalName: source.address },
+    department: { ...matched.department, originalName: source.department },
+    doctor: {
+      ...matched.doctor,
+      name: matched.doctor.name || pinganDoctorName(source.doctor),
+      originalName: source.doctor
+    }
   }
 }
 
@@ -60,7 +80,7 @@ const latestFeedback = Prisma.sql`
     ORDER BY f.captured_at DESC, f.feedback_id DESC LIMIT 1
   ) feedback ON true
 `
-const fingerprint = Prisma.sql`'v1:' || md5(jsonb_build_array(o.detail_json, o.list_json->'hospitalProvinceDesc',
+const fingerprint = Prisma.sql`'v2:' || md5(jsonb_build_array(o.detail_json, o.list_json->'hospitalProvinceDesc',
   o.list_json->'hospitalCityDesc', feedback.feedback_json->'reports')::text)`
 
 type MedicalRow = {
@@ -106,7 +126,7 @@ export async function readHealthMedical(prisma: PrismaClient, orderNo: string, s
   `
   if (rows.length !== 1) return null
   const row = rows[0]
-  return row.medical ?? originalMedicalInfo(healthMedicalSource(row.detail_json, row.list_json, row.feedback_json))
+  return row.medical ?? preserveHealthMedicalSource(healthMedicalSource(row.detail_json, row.list_json, row.feedback_json))
 }
 
 export function startHealthMedicalMatching(prisma: PrismaClient, log: FastifyBaseLogger): () => void {
@@ -133,7 +153,8 @@ export function startHealthMedicalMatching(prisma: PrismaClient, log: FastifyBas
         `
         if (!claimed) continue
         try {
-          const medical = await matchPinganMedical(healthMedicalSource(row.detail_json, row.list_json, row.feedback_json))
+          const source = healthMedicalSource(row.detail_json, row.list_json, row.feedback_json)
+          const medical = preserveHealthMedicalSource(source, await matchPinganMedical(source, true))
           await prisma.$executeRaw`
             UPDATE pingan_health_orders o SET medical_info = ${JSON.stringify(medical)}::jsonb,
               medical_fingerprint = ${row.fingerprint}, medical_next_attempt_at = NULL
