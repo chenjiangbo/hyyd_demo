@@ -34,6 +34,7 @@ import { registerPinganHealthCollectionRoutes } from './pinganHealthCollection.j
 import { healthAbiJobsAvailable, startHealthAbiWorker } from './services/pinganHealthAbiWorker.js'
 import { pinganMysqlOrderJobsAvailable, startPinganMysqlOrderWorker } from './services/pinganMysqlOrderWorker.js'
 import { startPinganMedicalMatching } from './services/pinganMedicalMatching.js'
+import { healthMedicalAvailable, startHealthMedicalMatching } from './services/pinganHealthMedical.js'
 import { ensureOrderIdCardOcrTable, scheduleOrderIdCardOcr } from './services/orderIdCardOcr.js'
 import { ensureGreenPassIdCardJobs, runGreenPassIdCardOcr, startGreenPassIdCardRetries } from './services/greenPassIdCardOcr.js'
 import { initScheduler } from './asr/transcribeScheduler.js'
@@ -1166,6 +1167,10 @@ async function start() {
     if (pinganMedicalColumn?.available) {
       const stopPinganMedicalMatching = startPinganMedicalMatching(prisma, server.log)
       server.addHook('onClose', async () => { stopPinganMedicalMatching() })
+    }
+    if (await healthMedicalAvailable(prisma)) {
+      const stopHealthMedicalMatching = startHealthMedicalMatching(prisma, server.log)
+      server.addHook('onClose', async () => { stopHealthMedicalMatching() })
     }
     await server.listen({ port, host })
     server.log.info(`寰宇医道后端服务启动成功，运行在: http://${host}:${port}`)

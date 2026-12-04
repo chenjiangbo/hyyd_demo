@@ -254,6 +254,9 @@ model PinganHealthOrder {
   listJson       Json     @map("list_json")
   detailJson     Json?    @map("detail_json")
   tasksJson      Json?    @map("tasks_json")
+  medicalInfo    Json?    @map("medical_info")
+  medicalFingerprint String? @map("medical_fingerprint")
+  medicalNextAttemptAt DateTime? @db.Timestamp(3) @map("medical_next_attempt_at")
   errors         String[] @default([])
   feedbacks      PinganHealthOrderFeedback[]
 

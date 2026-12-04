@@ -142,10 +142,13 @@ export interface HuanyuMysqlPullResult {
 }
 
 /** 只查远端对应的 B 端订单号，不回拉或写入本地寰宇表。 */
-export async function findHuanyuOrderNoOnMysqlByChannelOrderNo(channelOrderNo: string): Promise<string | null> {
+export async function findHuanyuOrderNoOnMysqlByChannelOrderNo(
+  channelOrderNo: string,
+  connectionOverride?: PoolConnection
+): Promise<string | null> {
   const lookupNo = channelOrderNo.trim()
   if (!lookupNo) return null
-  const connection = await mysqlWriterPool().getConnection()
+  const connection = connectionOverride ?? await mysqlWriterPool().getConnection()
   try {
     const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT \`DDBH\` FROM \`HY_FACT_DDCX_NEW\` WHERE \`BDQD_DDBH\` = ? ORDER BY \`xtsj_\` DESC, \`DDBH\` DESC LIMIT 1`,
@@ -154,7 +157,7 @@ export async function findHuanyuOrderNoOnMysqlByChannelOrderNo(channelOrderNo: s
     const ddbh = rows[0]?.DDBH == null ? '' : String(rows[0].DDBH).trim()
     return ddbh || null
   } finally {
-    connection.release()
+    if (!connectionOverride) connection.release()
   }
 }
 
@@ -242,7 +245,7 @@ export async function readRemotePetOrder(orderNo: string): Promise<{ order: Reco
   const connection = await mysqlWriterPool().getConnection()
   try {
     const [rows] = await connection.execute<RowDataPacket[]>(
-      'SELECT `BDQD_DDBH`, `JZR_ZJHM`, `xtsj_`, `DD_state`, `YYQDLX`, `BDYH`, `BDQD`, `BDQD_FWXM`, `DDJE`, `isStrickenCase`, `H_NAME`, `H_ADDRESS`, `H_KS`, `H_YS`, `BBQ_XQ`, `BBQ_YD`, `BBQ_QDFW`, `BBQ_FK`, `lastQueuingTime`, `PZXJ` FROM `HY_FACT_DDCX_NEW` WHERE `DDBH` = ? LIMIT 1', [orderNo])
+      'SELECT `BDQD_DDBH`, `BDQD_DDBH2`, `JZR_ZJHM`, `xtsj_`, `DD_state`, `YYQDLX`, `BDYH`, `BDQD`, `BDQD_FWXM`, `DDJE`, `isStrickenCase`, `H_NAME`, `H_ADDRESS`, `H_KS`, `H_YS`, `BBQ_XQ`, `BBQ_YD`, `BBQ_QDFW`, `BBQ_FK`, `lastQueuingTime`, `PZXJ` FROM `HY_FACT_DDCX_NEW` WHERE `DDBH` = ? LIMIT 1', [orderNo])
     if (!rows[0]) return null
     const row = rows[0]
     const value = (key: string): string => row[key] == null ? '' : String(row[key]).trim()
@@ -255,7 +258,7 @@ export async function readRemotePetOrder(orderNo: string): Promise<{ order: Reco
       for (const person of people) phones.set(String(person.id).trim(), String(person.phone ?? '').trim())
     }
     return { order: {
-      sourceOrderNo: value('BDQD_DDBH'), createdTime: value('xtsj_'), documentNo: value('JZR_ZJHM'), orderStatus: value('DD_state'), bookingChannelType: value('YYQDLX'), bd: value('BDYH'), channel: value('BDQD'), channelService: value('BDQD_FWXM'), orderAmount: value('DDJE'), isStrickenCase: value('isStrickenCase'),
+      sourceOrderNo: value('BDQD_DDBH'), backupOrderNo: value('BDQD_DDBH2'), createdTime: value('xtsj_'), documentNo: value('JZR_ZJHM'), orderStatus: value('DD_state'), bookingChannelType: value('YYQDLX'), bd: value('BDYH'), channel: value('BDQD'), channelService: value('BDQD_FWXM'), orderAmount: value('DDJE'), isStrickenCase: value('isStrickenCase'),
       hospital: value('H_NAME'), hospitalAddress: value('H_ADDRESS'), department: value('H_KS'), doctor: value('H_YS'),
       requestTime: value('BBQ_XQ'), responseTime: value('BBQ_YD'), serviceStartTime: value('BBQ_QDFW'), bookingFeedbackTime: value('BBQ_FK'), latestTicketTime: value('lastQueuingTime'), escortSummary: value('PZXJ')
     }, escorts: escorts.map((escort) => ({ id: String(escort.ZJ ?? '').trim(), escortName: String(escort.PZR ?? '').trim(), escortPhone: phones.get(String(escort.PZR ?? '').trim()) ?? '', serviceDate: String(escort.BBQ_FW ?? '').trim() })) }

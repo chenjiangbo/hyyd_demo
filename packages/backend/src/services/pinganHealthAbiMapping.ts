@@ -21,7 +21,7 @@ function txt(value: unknown): string {
 function norm(value: unknown): string {
   return txt(value).normalize('NFKC').replace(/\s+/g, '').toUpperCase()
 }
-function section(detail: unknown, key: string): Json {
+export function section(detail: unknown, key: string): Json {
   const infos = obj(detail).infos
   if (!Array.isArray(infos)) return {}
   const elements = obj(infos.find(i => obj(i).mainKey === key)).elements

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import type { FastifyBaseLogger } from 'fastify'
-import type { RowDataPacket } from 'mysql2'
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise'
 import { findHuanyuChannelById, listHuanyuChannelProducts } from '../db/remoteDictionary.js'
 import { createHuanyuOrderOnMysql, findHuanyuOrderNoOnMysqlByChannelOrderNo, getHuanyuWriterPool } from '../huanyuMysqlPush.js'
 import { generateDdbh } from '../huanyuOrderSync.js'
@@ -24,7 +24,14 @@ export async function enqueueHealthAbiOrder(tx: Prisma.TransactionClient, orderN
   `
 }
 
-async function createOnce(ordId: string, row: Record<string, unknown>): Promise<Outcome> {
+async function findExistingHealthOrder(ordId: string, pahOrderNo: string, connection?: PoolConnection) {
+  const byOrdId = await findHuanyuOrderNoOnMysqlByChannelOrderNo(ordId, connection)
+  if (byOrdId || ordId === pahOrderNo) return byOrdId
+  // 部分历史订单把健康险工单号存入了 B 端渠道订单编号。
+  return findHuanyuOrderNoOnMysqlByChannelOrderNo(pahOrderNo, connection)
+}
+
+async function createOnce(ordId: string, pahOrderNo: string, row: Record<string, unknown>): Promise<Outcome> {
   const lock = createHash('sha256').update('pingan-health:' + ordId.toUpperCase()).digest('hex')
   const connection = await getHuanyuWriterPool().getConnection()
   let locked = false
@@ -32,15 +39,15 @@ async function createOnce(ordId: string, row: Record<string, unknown>): Promise<
     const [locks] = await connection.execute<RowDataPacket[]>('SELECT GET_LOCK(?, 5) AS locked', [lock])
     locked = Number(locks[0]?.locked) === 1
     if (!locked) return { state: 'pending', note: '等待 B 端订单号写入锁' }
-    const [existing] = await connection.execute<RowDataPacket[]>(
-      'SELECT DDBH FROM HY_FACT_DDCX_NEW WHERE BDQD_DDBH = ? ORDER BY xtsj_ DESC, DDBH DESC LIMIT 1', [ordId])
-    if (existing.length) {
-      const orderNo = String(existing[0].DDBH)
+    const orderNo = await findExistingHealthOrder(ordId, pahOrderNo, connection)
+    if (orderNo) {
       return { state: orderNo === row.DDBH ? 'created' : 'skipped', orderNo }
     }
     await createHuanyuOrderOnMysql(row, connection)
-    return { state: 'created', orderNo: String(row.DDBH),
-      note: row.BDQD_FWXM == null ? '服务项目未唯一匹配，项目和金额留空' : undefined }
+    const note = row.BDQD_FWXM == null
+      ? '服务项目未唯一匹配，项目留空' + (row.DDJE == null ? '，金额留空' : '')
+      : undefined
+    return { state: 'created', orderNo: String(row.DDBH), note }
   } finally {
     if (locked) {
       try { await connection.execute('SELECT RELEASE_LOCK(?)', [lock]) }
@@ -60,13 +67,14 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
   })
   if (!order.ordId || !order.detailJson) return { state: 'pending', note: '等待工单详情和 ordId' }
   if (order.ordId.length > 50 || order.pahOrderNo.length > 50) return { state: 'pending', note: '订单号长度超出 ABI 字段范围' }
-  const existing = await findHuanyuOrderNoOnMysqlByChannelOrderNo(order.ordId)
+  const existing = await findExistingHealthOrder(order.ordId, order.pahOrderNo)
   if (existing) return { state: existing === job.candidate_ddbh ? 'created' : 'skipped', orderNo: existing }
   const handlerId = healthActualHandlerId(order.listJson)
   const handler = handlerId ? await prisma.employee.findUnique({
-    where: { pinganHealthUserId: handlerId }, select: { token: true }
+    where: { pinganHealthUserId: handlerId }, select: { name: true }
   }) : null
-  if (!handler?.token.trim()) return { state: 'pending', note: '等待配置平安健康险实际处理人及员工登录名' }
+  const managerName = handler?.name.trim()
+  if (!managerName) return { state: 'pending', note: '等待配置平安健康险实际处理人及员工姓名' }
   const feedback = order.feedbacks.find(entry => {
     const value = entry.feedbackJson
     return value && typeof value === 'object' && !Array.isArray(value) && value.reports
@@ -81,15 +89,16 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
   const channel = config?.id ? await findHuanyuChannelById(config.id) : null
   if (!channel) return { state: 'pending', note: '对应平安健康险 B 端渠道未配置或已停用' }
   const project = selectHealthProduct(source, await listHuanyuChannelProducts(channel.id, '', undefined, 'all'))
-  return createOnce(order.ordId, {
+  const cancelled = healthCancelled(source)
+  return createOnce(order.ordId, order.pahOrderNo, {
     DDBH: job.candidate_ddbh,
-    DD_state: healthCancelled(source) ? '已取消' : '待跟进',
+    DD_state: cancelled ? '已取消' : '待跟进',
     BDQD: channel.id,
     BDQD_DDBH: order.ordId,
     BDQD_DDBH2: order.pahOrderNo,
     BDQD_FWXM: project?.id ?? null,
-    DDJE: project?.price ?? null,
-    KHJL: handler.token,
+    DDJE: cancelled ? 0 : (project?.price ?? null),
+    KHJL: managerName,
     ...healthPatient(order.detailJson)
   })
 }
