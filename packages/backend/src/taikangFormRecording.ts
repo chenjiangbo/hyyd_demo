@@ -9,6 +9,12 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const PAGE_SIZE = 50
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 
+const FORM_RECORDING_KEY = 'taikang_form_recording_enabled'
+export async function isTaikangFormRecordingEnabled(prisma: PrismaClient): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM sys_settings WHERE key = ${FORM_RECORDING_KEY}`
+  return rows[0]?.value === true
+}
+
 type EventInput = {
   id: string
   sequence: number
@@ -190,6 +196,12 @@ function decodeCursor(raw: unknown): { startedAt: Date; id: string } | null {
 export function registerTaikangFormAdminRoutes(
   fastify: FastifyInstance, prisma: PrismaClient, minio: Minio.Client, screenshotBucket: string
 ): void {
+  fastify.get('/api/v1/admin/taikang-form-recording-config', async () => ({ enabled: await isTaikangFormRecordingEnabled(prisma) }))
+  fastify.put<{ Body: { enabled?: unknown } }>('/api/v1/admin/taikang-form-recording-config', async (request, reply) => {
+    if (typeof request.body?.enabled !== 'boolean') return reply.status(400).send({ error: '采集状态无效' })
+    await prisma.$executeRaw`INSERT INTO sys_settings (key, value, updated_at) VALUES (${FORM_RECORDING_KEY}, ${JSON.stringify(request.body.enabled)}::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`
+    return { enabled: request.body.enabled }
+  })
   fastify.get<{ Querystring: { cursor?: string; account?: string; routeKind?: string; order?: string } }>(
     '/api/v1/admin/taikang-form-sessions', async (request, reply) => {
       const { cursor: rawCursor, account, routeKind, order } = request.query

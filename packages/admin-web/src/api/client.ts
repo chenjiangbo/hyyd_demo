@@ -232,6 +232,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const adminApi = {
+  taikangFormRecordingConfig: () => request<{ enabled: boolean }>('/api/v1/admin/taikang-form-recording-config'),
+  setTaikangFormRecordingConfig: (enabled: boolean) => request<{ enabled: boolean }>('/api/v1/admin/taikang-form-recording-config', { method: 'PUT', body: JSON.stringify({ enabled }) }),
   imageAnalysisRecords(cursor?: string, filter?: 'all' | 'awaiting' | 'waiting_image' | 'completed') {
     return request<{ items: Array<{ id: number; source: 'wechat' | 'wxwork' | 'pet'; employee_name: string; title: string | null; occurred_at: string; state: string; image_available: boolean; received_time_unknown: boolean; image_rendition: string | null; full_image_state: string | null; image_analysis: Record<string, unknown> | null; registration_match: Record<string, unknown> | null; error: string | null; order_id: number | null }>; nextCursor: string | null; total: number; awaitingAi: number; filteredTotal: number }>(`/api/v1/admin/image-analysis-records${qs({ cursor, filter })}`)
   },

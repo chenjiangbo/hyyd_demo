@@ -28,7 +28,7 @@ import { loadChineseWorkdayCalendar, startChineseWorkdayCalendarSync } from './j
 import { registerAdminRoutes, ADMIN_COOKIE, verifyAdminToken } from './routes/admin.js'
 import { addAdminSocket, removeAdminSocket } from './routes/adminBus.js'
 import { saveOrderAttachments, saveOrderDetailBundle } from './orderDetail.js'
-import { saveTaikangFormEvent } from './taikangFormRecording.js'
+import { saveTaikangFormEvent, isTaikangFormRecordingEnabled } from './taikangFormRecording.js'
 import { registerPinganIngestRoutes } from './pinganCollection.js'
 import { registerPinganHealthCollectionRoutes } from './pinganHealthCollection.js'
 import { healthAbiJobsAvailable, startHealthAbiWorker } from './services/pinganHealthAbiWorker.js'
@@ -500,6 +500,10 @@ async function start() {
                 acknowledge(false, '泰康账号或录制请求无效')
                 return
               }
+              if (!await isTaikangFormRecordingEnabled(prisma)) {
+                acknowledge(false, '泰康填报记录采集已关闭')
+                return
+              }
               if (!await bindingStillMatches()) {
                 acknowledge(false, '泰康账号的员工绑定已变化，请重新连接')
                 socket.close(1008, 'employee binding changed')
@@ -511,6 +515,7 @@ async function start() {
               )
               acknowledge(saved.ok, saved.ok ? undefined : saved.error, saved.ok ? saved.duplicate : undefined)
             } else if (message.type === 'PRESENCE') {
+              if (client === 'ext') socket.send(JSON.stringify({ type: 'TAIKANG_FORM_RECORDING_CONFIG', enabled: await isTaikangFormRecordingEnabled(prisma) }))
               // 插件上报的"在线/泰康标签"状态心跳
               if (client === 'ext' && extInstanceId) {
                 setExtPresenceInstance(employeeId, extInstanceId, {

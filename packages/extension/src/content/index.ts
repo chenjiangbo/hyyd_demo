@@ -2616,12 +2616,22 @@ window.addEventListener('message', (event) => {
     });
 });
 
+function updateFormRecordingConfig(enabled: boolean): void {
+  window.postMessage({ source: 'HYYD_FORM_RECORDER_CONFIG', enabled }, location.origin);
+}
+void chrome.runtime.sendMessage({ type: 'GET_TAIKANG_FORM_RECORDING_CONFIG' })
+  .then((response) => updateFormRecordingConfig(response?.enabled === true))
+  .catch(() => updateFormRecordingConfig(false));
 window.postMessage({ source: 'HYYD_FORM_RECORDER_READY' }, location.origin);
 
 // 接收 background 经 WS 取回的后端指纹基线。
 // 这是避免"刷新/换机时全量重抓泰康"的关键：本地无缓存时也能从后端拿到
 // 已采订单的状态指纹，只对新增/状态变化的订单访问泰康。
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'TAIKANG_FORM_RECORDING_CONFIG') {
+    updateFormRecordingConfig(msg.enabled === true);
+    return false;
+  }
   if (msg?.type === 'GET_TAIKANG_USER') {
     void getFormRecorderUser()
       .then((user) => sendResponse?.(user ? { ok: true, user } : { ok: false, error: '未获取到泰康登录账号' }))

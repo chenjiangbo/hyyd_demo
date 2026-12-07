@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { adminApi } from '../api/client'
 import { EmptyBlock, ErrorBlock, LoadingBlock, PageHeader } from '../components/ui'
@@ -15,6 +15,9 @@ const ROUTE_LABELS: Record<string, string> = {
 type Filters = { account: string; routeKind: string; order: string }
 
 export default function TaikangFormSessionsPage(): React.JSX.Element {
+  const queryClient = useQueryClient()
+  const config = useQuery({ queryKey: ['taikang-form-recording-config'], queryFn: adminApi.taikangFormRecordingConfig })
+  const updateConfig = useMutation({ mutationFn: adminApi.setTaikangFormRecordingConfig, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['taikang-form-recording-config'] }) })
   const [draft, setDraft] = useState<Filters>({ account: '', routeKind: '', order: '' })
   const [filters, setFilters] = useState<Filters>(draft)
   const query = useInfiniteQuery({
@@ -28,7 +31,31 @@ export default function TaikangFormSessionsPage(): React.JSX.Element {
 
   return (
     <div>
-      <PageHeader title="泰康填报记录" subtitle="按员工、页面和订单查看表单操作与接口往返" />
+      <PageHeader
+        title="泰康填报记录"
+        subtitle="按员工、页面和订单查看表单操作与接口往返"
+        right={
+          <div className="flex shrink-0 items-center gap-4 rounded-lg border border-line bg-surface px-4 py-2.5">
+            <div className="text-right">
+              <div className="text-sm font-medium text-fg">填报记录采集</div>
+              <div className={`mt-0.5 text-xs ${config.isError || updateConfig.isError ? 'text-danger' : 'text-fg-muted'}`} role="status">
+                {config.isError || updateConfig.isError ? '设置失败' : updateConfig.isPending ? '保存中…' : config.data ? (config.data.enabled ? '已开启' : '已关闭') : '读取中…'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="填报记录采集"
+              aria-checked={config.data?.enabled ?? false}
+              disabled={!config.data || updateConfig.isPending}
+              onClick={() => config.data && updateConfig.mutate(!config.data.enabled)}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${config.data?.enabled ? 'bg-accent' : 'bg-fg-subtle'}`}
+            >
+              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${config.data?.enabled ? 'translate-x-5' : 'translate-x-0'}`} />
+            </button>
+          </div>
+        }
+      />
       <form
         className="flex flex-wrap items-end gap-3 mb-4"
         onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}

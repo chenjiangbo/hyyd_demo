@@ -15,6 +15,7 @@
     serviceName: string | null;
   };
   let bridgeReady = false;
+  let enabled = false;
   const buffered: Array<{ source: string; session: Record<string, unknown>; event: Record<string, unknown> }> = [];
   let currentSession: SessionContext | null = null;
   let actionSequence = 0;
@@ -24,6 +25,7 @@
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
   function route(): { kind: string; key: string; orderId: string | null } | null {
+    if (!enabled) return null;
     const hash = location.hash.replace(/^#/, '');
     const [path, query = ''] = hash.split('?');
     const kind = path === '/medicalManager/statusCommon' ? 'green-order'
@@ -75,7 +77,7 @@
   }
 
   function emit(kind: string, payload: Record<string, unknown>, session = currentSession): void {
-    if (!session) return;
+    if (!enabled || !session) return;
     const item = {
       source,
       session: sessionMetadata(session),
@@ -254,6 +256,17 @@
   }
 
   window.addEventListener('message', (event) => {
+    if (event.source === window && event.data?.source === 'HYYD_FORM_RECORDER_CONFIG') {
+      enabled = event.data.enabled === true;
+      if (!enabled) {
+        currentSession = null;
+        buffered.length = 0;
+        lastAction = null;
+      } else {
+        checkRoute();
+      }
+      return;
+    }
     if (event.source !== window || event.data?.source !== 'HYYD_FORM_RECORDER_READY') return;
     bridgeReady = true;
     for (const item of buffered.splice(0)) window.postMessage(item, location.origin);
@@ -318,7 +331,7 @@
       }, selected);
       if (input instanceof Request && init?.body == null && input.body) {
         void input.clone().text()
-          .then((text) => emit('request', { phase: 'body', requestId, requestBody: bodyInfo(text) }, selected))
+          .then((text) => { if (enabled && currentSession === selected) emit('request', { phase: 'body', requestId, requestBody: bodyInfo(text) }, selected); })
           .catch((error) => reportCaptureFailure(error, selected, requestId));
       }
     } catch (error) {
@@ -326,14 +339,15 @@
     }
     return originalFetch(input, init).then(
       (response) => {
+        if (!enabled || currentSession !== selected) return response;
         try {
           const contentType = response.headers.get('content-type') || '';
           if (/json|text|xml|javascript/i.test(contentType)) {
             void response.clone().text()
-              .then((text) => emit('request', {
+              .then((text) => { if (enabled && currentSession === selected) emit('request', {
                 phase: 'end', requestId, method, url: info.url, path: info.path, status: response.status,
                 durationMs: Math.round(performance.now() - started), responseBody: bodyInfo(text), contentType
-              }, selected))
+              }, selected); })
               .catch((error) => reportCaptureFailure(error, selected, requestId));
           } else {
             emit('request', {
@@ -376,6 +390,7 @@
           requestBody: bodyInfo(body), ...requestContext()
         }, selected);
         this.addEventListener('loadend', () => {
+          if (!enabled || currentSession !== selected) return;
           try {
             let responseBody: unknown;
             if (this.responseType === '' || this.responseType === 'text') responseBody = bodyInfo(this.responseText);

@@ -54,7 +54,10 @@ function page() {
   return {
     window, location, listeners, nativePromise,
     messages,
-    ready: () => listeners.get('message')({ source: window, data: { source: 'HYYD_FORM_RECORDER_READY' } }),
+    ready: () => {
+      listeners.get('message')({ source: window, data: { source: 'HYYD_FORM_RECORDER_READY' } })
+      listeners.get('message')({ source: window, data: { source: 'HYYD_FORM_RECORDER_CONFIG', enabled: true } })
+    },
     fetchCalls: () => fetchCalls,
     xhrOpenArgs: () => xhrOpenArgs,
     xhrSendCalls: () => xhrSendCalls,
@@ -66,6 +69,19 @@ function page() {
     }
   }
 }
+
+test('recording starts disabled and stops when disabled again', async () => {
+  const p = page()
+  p.setRoute('#/medicalManager/statusCommon?orderId=123')
+  await p.window.fetch('https://ccm.taikang.com/ccm-unify/test')
+  assert.equal(p.messages.filter((message) => message.source === 'HYYD_FORM_RECORDER_V1').length, 0)
+  p.ready()
+  assert.ok(p.messages.some((message) => message.source === 'HYYD_FORM_RECORDER_V1'))
+  p.listeners.get('message')({ source: p.window, data: { source: 'HYYD_FORM_RECORDER_CONFIG', enabled: false } })
+  const count = p.messages.length
+  await p.window.fetch('https://ccm.taikang.com/ccm-unify/test')
+  assert.equal(p.messages.length, count)
+})
 
 test('unrelated pages return the original fetch promise and preserve XHR arguments', () => {
   const p = page()

@@ -130,6 +130,12 @@ let socketAccount: TaikangUser | null = null;
 let connectionError: string | null = null;
 let reconnectDelayMs = 5_000;
 let socketReady = false;
+let formRecordingEnabled = false;
+async function setFormRecordingEnabled(enabled: boolean): Promise<void> {
+  formRecordingEnabled = enabled;
+  const tabs = await chrome.tabs.query({ url: '*://ccm.taikang.com/*' });
+  await Promise.all(tabs.map((tab) => tab.id ? chrome.tabs.sendMessage(tab.id, { type: 'TAIKANG_FORM_RECORDING_CONFIG', enabled }).catch(() => {}) : undefined));
+}
 let connectionAttempt: Promise<void> | null = null;
 let collectorTabId: number | null = null;
 let collectorGeneration = crypto.randomUUID();
@@ -184,6 +190,7 @@ function failPending(reason: string): void {
 }
 
 function resetCollector(): void {
+  void setFormRecordingEnabled(false);
   collectorGeneration = crypto.randomUUID();
   failPending('采集任务或登录账号已经变化');
   socketReady = false;
@@ -303,6 +310,10 @@ async function connectWebSocket(): Promise<void> {
     if (ws !== socket) return;
     try {
       const data = JSON.parse(event.data);
+      if (data.type === 'TAIKANG_FORM_RECORDING_CONFIG') {
+        void setFormRecordingEnabled(data.enabled === true);
+        if (data.enabled === true) void flushFormEvents();
+      }
       console.log('[寰宇探针] 收到后端消息:', data);
 
       if (data.type === 'connection_established' && data.employee) {
@@ -318,7 +329,7 @@ async function connectWebSocket(): Promise<void> {
         reconnectDelayMs = 5_000;
         // 连接建立后主动拉一次基线（覆盖"content 早于 WS 连上时发的请求丢失"）
         requestFingerprintBaseline();
-        void flushFormEvents();
+        if (formRecordingEnabled) void flushFormEvents();
       }
 
       if (data.type === 'EMPLOYEE_BINDING_NOT_FOUND' || data.type === 'EMPLOYEE_BINDING_AMBIGUOUS') {
@@ -364,6 +375,7 @@ async function connectWebSocket(): Promise<void> {
 
   socket.onclose = () => {
     if (ws !== socket) return;
+    void setFormRecordingEnabled(false);
     console.log(`[寰宇探针] 与后端断开，${reconnectDelayMs / 1000}s 后重连...`);
     ws = null;
     socketReady = false;
@@ -403,13 +415,13 @@ async function sendPresence() {
 }
 
 async function flushFormEvents(): Promise<void> {
-  if (flushingFormEvents || !socketReady || ws?.readyState !== WebSocket.OPEN || !socketAccount) return;
+  if (!formRecordingEnabled || flushingFormEvents || !socketReady || ws?.readyState !== WebSocket.OPEN || !socketAccount) return;
   flushingFormEvents = true;
   try {
     for (;;) {
       const account = socketAccount;
       const socket = ws;
-      if (!socket || !socketReady || socket.readyState !== WebSocket.OPEN || !account) return;
+      if (!formRecordingEnabled || !socket || !socketReady || socket.readyState !== WebSocket.OPEN || !account) return;
       const queued = await nextFormEvent(account.userName);
       if (!queued) {
         formRecorderUploadError = null;
@@ -519,6 +531,10 @@ async function forwardCollection(message: any, tabId: number | undefined): Promi
 
 // ─── Content Script & Popup 消息 ─────────────────────────────
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'GET_TAIKANG_FORM_RECORDING_CONFIG') {
+    sendResponse({ enabled: formRecordingEnabled && socketReady });
+    return false;
+  }
   switch (message.type) {
     case 'HYHOME_PAGE_EVENT':
       void handleHyhomePageEvent(message, sender)
@@ -644,6 +660,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     case 'RECORD_TAIKANG_FORM_EVENT':
     case 'RECORD_TAIKANG_FORM_SCREENSHOT': {
+      if (!formRecordingEnabled || !socketReady) { sendResponse({ ok: false, error: '泰康填报记录采集已关闭' }); return false; }
       void (async () => {
         const tabId = sender.tab?.id;
         if (!tabId || !sender.tab?.url?.startsWith('https://ccm.taikang.com/') ||

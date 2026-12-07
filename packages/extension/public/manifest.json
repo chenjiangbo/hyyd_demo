@@ -26,12 +26,8 @@
   },
   "content_scripts": [
     {
-      "matches": [
-        "*://ccm.taikang.com/*"
-      ],
-      "js": [
-        "formRecorderPage.global.js"
-      ],
+      "matches": ["*://ccm.taikang.com/*"],
+      "js": ["formRecorderPage.global.js"],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
