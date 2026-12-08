@@ -19,6 +19,7 @@ async function run() {
   const update = calls.find((call) => call.sql.startsWith('UPDATE `HY_FACT_DDCX_NEW` SET\n'))
   assert.ok(update)
   assert.match(update.sql, /`PZXJ` = \?/)
+  assert.match(update.sql, /`updated_at` = UTC_TIMESTAMP\(\) \+ INTERVAL 8 HOUR/)
   assert.equal(update.params.at(-2), '人工确认的小结')
   currentSummary = '其他员工刚更新的小结'
   calls.length = 0

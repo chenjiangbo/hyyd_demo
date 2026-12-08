@@ -377,6 +377,7 @@ export async function updateHuanyuOrderDirectlyOnMysql(input: PetHuanyuOrderUpda
     await connection.execute(
         `UPDATE \`HY_FACT_DDCX_NEW\` SET
         \`DD_state\` = ?,
+        \`updated_at\` = UTC_TIMESTAMP() + INTERVAL 8 HOUR,
         \`H_NAME\` = ${writeField('H_NAME')}, \`H_ADDRESS\` = ${writeField('H_ADDRESS')},
         \`H_KS\` = ${writeField('H_KS')}, \`H_YS\` = ${writeField('H_YS')},
         \`BBQ_XQ\` = ${writeField('BBQ_XQ')}, \`DATE_XQ\` = ${writeField('DATE_XQ')},
