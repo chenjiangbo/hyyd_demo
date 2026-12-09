@@ -70,9 +70,9 @@ const ATTACHMENT_COLUMNS = [
   'FIELD12_', 'FIELD13_', 'FIELD14_', 'FIELD15_', 'FIELD16_', 'FIELD17_', 'FIELD18_', 'FIELD19_', 'FIELD20_'
 ] as const
 
-function insertSql(table: string, columns: readonly string[], key: string, excludedUpdateColumns: readonly string[] = []): string {
-  const escapedColumns = columns.map((column) => `\`${column}\``).join(', ')
-  const placeholders = columns.map(() => '?').join(', ')
+function insertSql(table: string, columns: readonly string[], key: string, excludedUpdateColumns: readonly string[] = [], setCreationTime = false): string {
+  const escapedColumns = [...columns.map((column) => `\`${column}\``), ...(setCreationTime ? ['`updated_at`'] : [])].join(', ')
+  const placeholders = [...columns.map(() => '?'), ...(setCreationTime ? ['UTC_TIMESTAMP() + INTERVAL 8 HOUR'] : [])].join(', ')
   const excluded = new Set(excludedUpdateColumns)
   const update = columns
     .filter((column) => column !== key && !excluded.has(column))
@@ -198,10 +198,11 @@ export async function createHuanyuOrderOnMysql(row: Record<string, unknown>, con
     'DDBH', 'DD_state', 'BDQD', 'BDQD_DDBH', 'BDQD_DDBH2', 'BDQD_FWXM', 'DDJE', 'KHJL',
     'JZR_XM', 'JZR_ZJLX', 'JZR_XB', 'JZR_NL', 'JZR_LXDH',
     'JZR_JSMC', 'JZR_JSGX', 'JZR_JSLXFS', 'JZR_JB', 'JZR_BZ',
-    'YYQDLX', 'isStrickenCase', 'xtsj_', 'BBQ_XQ', 'DATE_XQ', 'BBQ_YD', 'DATE_YD'
+    'YYQDLX', 'isStrickenCase', 'xtsj_', 'BBQ_XQ', 'DATE_XQ', 'BBQ_YD', 'DATE_YD', 'updated_at'
   ] as const
   const insertColumns = Object.hasOwn(row, 'JZR_ZJHM') ? [...columns, 'JZR_ZJHM'] : columns
   const creationValues: Record<string, string> = {
+    updated_at: 'UTC_TIMESTAMP() + INTERVAL 8 HOUR',
     xtsj_: "DATE_FORMAT(NOW(), '%Y%m%d%H%i%s')",
     BBQ_XQ: "DATE_FORMAT(NOW(), '%Y%m%d %H:%i:%s')", DATE_XQ: "DATE_FORMAT(NOW(), '%Y%m%d')",
     BBQ_YD: "DATE_FORMAT(NOW(), '%Y%m%d %H:%i:%s')", DATE_YD: "DATE_FORMAT(NOW(), '%Y%m%d')"
@@ -581,7 +582,7 @@ export async function pushHuanyuOrderToMysql(
   try {
     await connection.beginTransaction()
     await connection.execute(
-      insertSql('HY_FACT_DDCX_NEW', ORDER_COLUMNS, 'DDBH', options.excludeOrderUpdateColumns),
+      insertSql('HY_FACT_DDCX_NEW', ORDER_COLUMNS, 'DDBH', options.excludeOrderUpdateColumns, true),
       values(order, ORDER_COLUMNS)
     )
     // 陪诊明细以本地快照为准；先清掉同订单旧行，再按当前列表完整写入。
