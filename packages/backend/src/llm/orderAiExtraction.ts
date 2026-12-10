@@ -7,6 +7,7 @@ export const ORDER_AI_FIELD_PROMPT_VERSION = 'order-fields-v10-escort-reschedule
 export type OrderAiSourceMessage = {
   id: number
   sourceRef?: string
+  proofHospital?: string | null
   channel: string
   senderName: string | null
   senderId?: string | null
@@ -241,7 +242,7 @@ export const ORDER_AI_PROMPT_RULES = [
   '同一寰宇订单只能输出一组医院、医院地址、科室和医生；即使多次就诊也必须属于同一家医院和同一医生。整组字段必须有同一条素材作为共同证据，不得拼接不同素材；素材未明确的字段不输出。',
   '1. 多个备选方案(recommended_schemes)：仅当服务专员在沟通中明确向客户推荐/提出了一个或多个医院、科室、医生组合时提取；客户单方面表达的偏好、尚未确定的讨论以及模型自行推荐都不算专员推荐。normalized_value 必须是数组，每项为 { province, city, hospital, department, doctor, evidence_source_id }，没有明确提到的字段填空字符串。不同医院或不同医生的方案分别成项，不要合并；每项都必须有对应来源 ID。若没有明确推荐，绝不输出该候选。',
   '2. 缺失与未定信息全量置空原则：若沟通记录中未提及、或者处于“未定、待商量、不知道去哪、不确定挂哪个、随便哪个医生都行”等状态，绝不要生成该字段候选！严禁输出任何“未明确”、“未知”、“暂无”、“待定”、“无”、“待确认”、“不详”、“/”等占位词。',
-  '3. 最终确认医院(hospital)：必须结合就医城市与上下文，直接输出在中国国家卫健委官方注册挂牌的标准官方全称（例：客户说“北京协和/协和医院”，必须规范输出为“中国医学科学院北京协和医院”；说“北医三院”，输出为“北京大学第三医院”；说“宣武医院”，输出为“首都医科大学宣武医院”；说“301医院”，输出为“中国人民解放军总医院”）。绝对不得输出口语简称或未带官方前缀的简写。',
+  '3. 最终确认医院(hospital)：按证据提取医院名称。挂号凭证有联网查询医院结果时使用该结果；否则保留凭证医院原文，包括院区名称，不得自行猜测或补全医院全称。',
   '4. 最终确认科室(department)：必须输出正规医学临床二级学科名称（例：“心内”输出为“心血管内科”；“消化”输出为“消化内科”；“皮科”输出为“皮肤科”）。若仅提及“大夫科室”或不明确具体专科，严禁输出，保持不提取。',
   '5. 最终确认医生(doctor)：仅提取医生的纯真实姓名（包括普通中文名、少数民族多字或带间隔号姓名如“买买提·艾力”、以及外籍/合资医院的外文名如“Smith”或“大卫”等），自动剥离前缀后缀称谓（如“李医生/张主任/王大夫”只提取“李XX”、“张XX”）。未明确具体医生姓名时（如仅提及“找专家挂号”），严禁输出“专家”、“主任”或“未明确”，医生字段必须保持不提取。',
   '6. 医生多点执业/外院坐诊地点锚定：若专家来自外院但本次在另一家医院特需坐诊（如“协和张主任在天坛普华医院坐诊”），【最终确认医院(hospital)】必须提取本次实际就诊履约的物理医院（如“北京天坛普华医院”），绝不得填错为专家的原编制医院；医生提取真实姓名，并在【服务备注(service_remark)】中载明坐诊背景。',
@@ -400,7 +401,7 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
     const fieldCode = stringValue(record.field_code)
     const definition = fieldCode ? allowed.get(fieldCode) : null
     const rawValue = stringValue(record.value)
-    const value = rawValue
+    let value = rawValue
     if (!definition || !value) continue
     // 拦截任何占位废词，严禁进入候选池与下游业务流程
     if (/^(未明确|未知|暂无|无|待定|待确认|不详|空|none|null|undefined|\/|-)$/i.test(value.trim())) {
@@ -420,6 +421,13 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
         }).slice(0, 5)
       : []
     if (evidence.length === 0) continue
+
+    if (fieldCode === 'hospital') {
+      const proofSources = evidence.map(e => sources.get(e.sourceId)).filter(source => source && source.proofHospital !== undefined)
+      const proofNames = [...new Set(proofSources.map(source => source!.proofHospital).filter((name): name is string => Boolean(name)))]
+      if (proofSources.length && (proofNames.length !== 1 || proofSources.some(source => !source!.proofHospital))) continue
+      if (proofNames.length === 1) value = proofNames[0]!
+    }
 
     let normalizedValue: unknown = record.normalized_value ?? value
     if (['escort_records', 'recommended_schemes'].includes(fieldCode!) && typeof normalizedValue === 'string') {
@@ -511,10 +519,15 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
         return support(b) - support(a)
       })[0]
     }
-    const hospital = best(group.filter(candidate => candidate.fieldCode === 'hospital'))
-    const source = hospital?.evidence[0]?.sourceId
-    if (!hospital || !source) continue
-    latest.set(`${orderNo}:hospital`, hospital)
+    let hospital = best(group.filter(candidate => candidate.fieldCode === 'hospital'))
+    if (!hospital) {
+      const related = best(group.filter(candidate => candidate.fieldCode !== 'hospital'))
+      const proofName = related && sources.get(related.evidence[0]?.sourceId ?? '')?.proofHospital
+      if (related && proofName) hospital = { ...related, fieldCode: 'hospital', fieldLabel: '最终确认医院', value: proofName, normalizedValue: proofName }
+    }
+    const source = hospital?.evidence[0]?.sourceId ?? best(group.filter(candidate => candidate.fieldCode !== 'hospital'))?.evidence[0]?.sourceId
+    if (!source) continue
+    if (hospital) latest.set(`${orderNo}:hospital`, hospital)
     for (const code of ['hospital_address', 'department', 'doctor']) {
       const candidate = best(group.filter(item => item.fieldCode === code && item.evidence.some(e => e.sourceId === source)))
       if (candidate) latest.set(`${orderNo}:${code}`, candidate)

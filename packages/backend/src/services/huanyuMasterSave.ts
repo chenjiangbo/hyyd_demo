@@ -90,6 +90,7 @@ export async function resolve(db: Db, input: MasterSaveInput, create: boolean, d
       result.hospital = String(found.id)
       hospitalName = String(found.name)
     } else {
+      if (/院区/.test(hospitalValue) && !/医院|卫生院|诊所|医疗中心/.test(hospitalValue)) throw new Error('请先选择院区所属医院')
       validName(hospitalValue, '医院')
       if ((await rows(db, 'SELECT id FROM f_hy_yywh WHERE name = ? LIMIT 1', [hospitalValue])).length) {
         throw new Error('该医院已有停用档案，请先核对原档案，不能重复建档')

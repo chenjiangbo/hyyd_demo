@@ -12,6 +12,7 @@ export type NativeChatAiMessage = {
   sourceItemIndex: number | null
   contentText: string
   preparedEscortSummary?: string
+  proofHospital?: string | null
   linkedOrderId?: number | null
   occurredAt: Date
   changedAt: Date
@@ -246,6 +247,10 @@ export async function loadNativeChatFieldAiBatch(
       .reduce((latest, value) => value > latest ? value : latest, attachment.updatedAt)
     if (!latestChangedAt || changedAt > latestChangedAt) latestChangedAt = changedAt
     const analysis = metadataRecord(metadataRecord(attachment.sourceMetadata)?.imageAnalysis)
+    const research = metadataRecord(analysis?.hospitalResearch)
+    const originalHospital = Array.isArray(analysis?.visibleFields) ? analysis.visibleFields.map(metadataRecord).find(field => field && ['医院', '就诊医院', '医疗机构'].includes(String(field.label))) : null
+    const originalName = typeof originalHospital?.value === 'string' ? originalHospital.value.trim() : ''
+    const proofHospital = typeof research?.name === 'string' ? research.name : originalName || null
     const fields = Array.isArray(analysis?.visibleFields)
       ? analysis.visibleFields.map((value) => {
         const field = metadataRecord(value)
@@ -261,12 +266,14 @@ export async function loadNativeChatFieldAiBatch(
       typeof analysis?.description === 'string' ? `图片描述=${analysis.description}` : null,
       typeof analysis?.visibleText === 'string' ? `图片文字=${analysis.visibleText}` : null,
       fields.length ? `识别字段=${fields.join('；')}` : null,
+      typeof research?.name === 'string' ? `联网查询医院结果=${research.name}` : originalName ? `凭证医院原文=${originalName}，不得自行补全医院` : '凭证医院未明确，不得推断',
       typeof manager?.applicationNo === 'string' ? `人工确认申领号=${manager.applicationNo}` : null,
       typeof manager?.orderId === 'number' ? `人工确认订单=${manager.orderId}` : null
     ].filter(Boolean).join('\n')
     messages.push({
       id: -2_000_000_000 - attachment.id,
       sourceRef: `挂号凭证素材#${attachment.id}`,
+      proofHospital,
       channel: attachment.message.conversation.channel,
       senderName: attachment.message.senderName,
       senderId: senderIdentity(attachment.message.conversation.channel, attachment.message.senderId, attachment.message.sourceMetadata),

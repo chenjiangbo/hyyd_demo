@@ -5,6 +5,7 @@ import { understandImage } from './imageUnderstanding.js'
 import { getNativeChatImageAnalysisStartAt, getOrderAiAutomationConfig, isImageAiEnabled, nativeChatStoredBeijingTimeIsEligible } from './orderAiAutomationConfig.js'
 import { convertNativeChatWxgfToJpeg } from './nativeChatWxgfPreview.js'
 import { triggerOrderAiAnalysis } from '../jobs/orderAiSchedule.js'
+import { researchRegistrationHospital } from './registrationHospitalResearch.js'
 
 const BUCKET = 'materials'
 const WORKER_INTERVAL_MS = 15_000
@@ -177,7 +178,15 @@ async function processAttachment(prisma: PrismaClient, minio: Minio.Client, id: 
           console.info(`[native-chat:image] 附件 ${id} 在识别期间被更新，丢弃旧图片的识别结果`)
           return
         }
-        analysis = { ...parsed, imageAttempts }
+        let hospitalResearch = null
+        if (parsed.imageType === '挂号凭证' || parsed.imageType === '就诊签到记录') {
+          try { hospitalResearch = await researchRegistrationHospital(parsed.visibleFields) }
+          catch (error) { console.warn(`[native-chat:image] 附件 ${id} 医院搜索失败:`, error instanceof Error ? error.message : String(error)) }
+        }
+        const afterSearch = await getAttachment(prisma, id)
+        const afterSearchMetadata = asRecord(afterSearch?.source_metadata) ?? {}
+        if (!afterSearch || afterSearch.storage_key !== attachment.storage_key || afterSearchMetadata.content_hash !== metadata.content_hash) return
+        analysis = { ...parsed, imageAttempts, hospitalResearch }
         await writeImageAnalysis(prisma, id, analysis, true)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)

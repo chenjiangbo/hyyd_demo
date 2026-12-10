@@ -4184,6 +4184,7 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
     const fields: Record<string, string> = {}
     const sourceIds = (evidence: unknown): string[] => Array.isArray(evidence) ? evidence.flatMap(item => item && typeof item === 'object' && typeof item.sourceId === 'string' ? [item.sourceId] : []) : []
     const hospitalSource = sourceIds(rows.find(row => row.field_code === 'hospital')?.evidence_json)[0]
+      ?? sourceIds(rows.find(row => ['hospital_address', 'department', 'doctor'].includes(row.field_code))?.evidence_json)[0]
     let escortRecords: Array<{ serviceDate: string; previousServiceDate: string; escortName: string; escortPhone: string }> = []
     for (const row of rows) {
       if (['hospital', 'hospital_address', 'department', 'doctor'].includes(row.field_code) && (!hospitalSource || !sourceIds(row.evidence_json).includes(hospitalSource))) continue

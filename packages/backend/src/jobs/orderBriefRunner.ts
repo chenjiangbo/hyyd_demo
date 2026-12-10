@@ -421,6 +421,7 @@ export async function analyzeOrderFields(
         ...nativeBatch.messages.map((message) => ({
           id: -1_000_000_000 - message.id,
           sourceRef: message.sourceRef,
+          proofHospital: message.proofHospital,
           channel: message.channel,
           senderName: message.senderName,
           senderId: message.senderId,
