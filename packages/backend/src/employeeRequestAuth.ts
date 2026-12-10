@@ -1,8 +1,10 @@
-const pinganHealthIngestPaths = new Set([
+const mappedAccountIngestPaths = new Set([
   '/api/v1/pingan-health/runs/start',
   '/api/v1/pingan-health/runs/finish',
   '/api/v1/pingan-health/pages',
-  '/api/v1/pingan-health/orders'
+  '/api/v1/pingan-health/orders',
+  '/api/v1/xinhua/identify',
+  '/api/v1/xinhua/orders'
 ])
 
 export function isEmployeeAuthExemptPath(url: string): boolean {
@@ -27,5 +29,5 @@ export function isEmployeeAuthExemptPath(url: string): boolean {
     url.startsWith('/api/v1/escort-feedback') ||
     // Each PingAn collector resolves the employee from its own account mapping.
     url.startsWith('/api/v1/pingan/') ||
-    pinganHealthIngestPaths.has(url.split('?', 1)[0])
+    mappedAccountIngestPaths.has(url.split('?', 1)[0])
 }

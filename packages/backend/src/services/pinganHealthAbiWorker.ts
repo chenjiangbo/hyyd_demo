@@ -79,7 +79,7 @@ async function processOrder(prisma: PrismaClient, job: Job): Promise<Outcome> {
     const value = entry.feedbackJson
     return value && typeof value === 'object' && !Array.isArray(value) && value.reports
   })
-  const source = { ...order, feedback: feedback?.feedbackJson }
+  const source = { ...order, feedback: order.stage === 'feedback' ? feedback?.feedbackJson : undefined }
   const key = healthChannel(source)
   if (!key) return { state: 'pending', note: '暂未配置该服务类型的建单规则' }
   const [config] = await prisma.$queryRaw<{ id: string | null }[]>`

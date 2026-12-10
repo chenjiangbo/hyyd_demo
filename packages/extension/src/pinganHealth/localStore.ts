@@ -1,4 +1,4 @@
-import type { CollectionStatus, JsonObject } from './types';
+import { HEALTH_STAGES, type CollectionStatus, type HealthStage, type JsonObject } from './types';
 
 const stores = {
   runs: 'runId',
@@ -36,7 +36,12 @@ export async function saveHealthRecord(store: Store, value: JsonObject): Promise
     const request = records.get([String(value.userId), String(value.pahOrderNo)]);
     request.onsuccess = () => {
       const previous = request.result;
-      if (previous && String(previous.lastFeedbackAt) > String(value.lastFeedbackAt)) return;
+      if (previous) {
+        const previousStage = HEALTH_STAGES.indexOf((previous.stage ?? 'feedback') as HealthStage);
+        const nextStage = HEALTH_STAGES.indexOf((value.stage ?? 'feedback') as HealthStage);
+        if (previousStage < nextStage ||
+            (previousStage === 0 && nextStage === 0 && String(previous.lastFeedbackAt) > String(value.lastFeedbackAt))) return;
+      }
       const definedValues = Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
       const feedbacks = new Map<string, JsonObject>();
       for (const feedback of [...(previous?.feedbacks ?? []), ...(value.feedbacks as JsonObject[])]) {

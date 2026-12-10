@@ -20,19 +20,23 @@ const wallTime = z.string().transform((value, ctx) => {
   return date
 })
 const scope = z.object({ userId: id, runId })
+const stages = ['pending', 'working', 'feedback'] as const
+const stageField = z.enum(stages).default('feedback')
 const runStart = scope.extend({ windowStart: wallTime, windowEnd: wallTime })
 const runEnd = scope.extend({
   state: z.enum(['completed', 'partial_failure', 'error', 'paused']),
   orderCount: count, errorCount: count, error: z.string().max(500).optional()
 })
 const pageBody = scope.extend({
+  stage: stageField,
   pageNum: count.min(1), totalPages: count.optional(), totalCount: count.optional(),
   rowCount: count.optional(), error: z.string().max(500).optional(),
   handlerIds: z.array(id).max(100).optional()
 })
 const orderBody = scope.extend({
   pahOrderNo: id, ordId: id.optional(), sopTaskId: id.optional(),
-  lastFeedbackAt: wallTime, listJson: json, detailJson: json.optional(), tasksJson: z.array(json).optional(),
+  stage: stageField, lastFeedbackAt: wallTime.optional(), listJson: json,
+  detailJson: json.optional(), tasksJson: z.array(json).optional(),
   feedbacks: z.array(z.object({
     segmentId: id, taskId: id, segmentName: z.string().max(200), feedbackId: id, feedbackJson: json
   })).max(500),
@@ -102,7 +106,7 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
     return { id: runId }
   })
 
-  route('pages', pageBody, async ({ userId, runId, pageNum, handlerIds, ...result }) => {
+  route('pages', pageBody, async ({ userId, runId, stage, pageNum, handlerIds, ...result }) => {
     await activeRun({ userId, runId })
     const employees = handlerIds?.length ? await prisma.employee.findMany({
       where: { pinganHealthUserId: { in: handlerIds } },
@@ -110,8 +114,8 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
     }) : []
     const data = { ...result, capturedAt: new Date() }
     await prisma.pinganHealthCollectionPage.upsert({
-      where: { runId_pageNum: { runId, pageNum } },
-      create: { runId, pageNum, ...data },
+      where: { runId_stage_pageNum: { runId, stage, pageNum } },
+      create: { runId, stage, pageNum, ...data },
       update: data
     })
     return { saved: true, matchedHandlerIds: employees.map(employee => employee.pinganHealthUserId) }
@@ -119,18 +123,22 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
 
   route('orders', orderBody, async (input) => {
     const run = await activeRun(input)
-    const { pahOrderNo, lastFeedbackAt, ordId, sopTaskId, feedbacks } = input
-    if (lastFeedbackAt < run.windowStart || lastFeedbackAt > run.windowEnd) {
-      throw new CollectionError(400, '订单最新反馈时间超出本轮采集范围')
+    const { pahOrderNo, stage, lastFeedbackAt, ordId, sopTaskId, feedbacks } = input
+    const sourceTime = stage === 'pending' ? wallTime.safeParse(input.listJson.createdDate) : undefined
+    const orderTime = stage === 'pending' ? sourceTime?.data : lastFeedbackAt
+    // Working rows use the source's dispatch-date filter. The response does not expose that timestamp explicitly.
+    if (stage !== 'working' && (!orderTime || orderTime < run.windowStart || orderTime > run.windowEnd)) {
+      throw new CollectionError(400, '工单时间超出本轮采集范围或缺失')
     }
     const handlerId = healthActualHandlerId(input.listJson)
-    if (!handlerId) return { saved: false }
+    if (!handlerId && String(input.listJson.actualHandlerId ?? '').trim()) return { saved: false }
     const capturedAt = new Date()
     const data = {
       employeeId: run.employeeId,
       lastRunId: run.id,
       lastSeenAt: capturedAt,
-      lastFeedbackAt,
+      stage,
+      lastFeedbackAt: stage === 'feedback' ? lastFeedbackAt : undefined,
       ordId,
       sopTaskId,
       listJson: input.listJson as Prisma.InputJsonObject,
@@ -139,26 +147,30 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
       errors: input.errors
     }
     const saved = await prisma.$transaction(async (tx) => {
-      const handler = await tx.employee.findUnique({
+      const handler = handlerId ? await tx.employee.findUnique({
         where: { pinganHealthUserId: handlerId }, select: { id: true }
-      })
-      if (!handler) return false
+      }) : null
+      if (handlerId && !handler) return false
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${pahOrderNo}, 0))`
       const previous = await tx.pinganHealthOrder.findUnique({
         where: { pahOrderNo },
-        select: { userId: true, lastFeedbackAt: true, lastRun: { select: { windowEnd: true } } }
+        select: { userId: true, stage: true, lastFeedbackAt: true, lastRun: { select: { windowEnd: true } } }
       })
-      if (previous && previous.userId !== run.userId) {
-        throw new CollectionError(409, '工单已关联到另一个平安健康险账号')
-      }
-      if (previous && (previous.lastFeedbackAt > lastFeedbackAt ||
-          (+previous.lastFeedbackAt === +lastFeedbackAt && previous.lastRun.windowEnd > run.windowEnd))) {
-        return true
+      if (previous) {
+        if (stage === 'feedback' && previous.stage !== 'feedback') return false
+        const previousStage = stages.findIndex(value => value === previous.stage)
+        const stageOrder = stages.indexOf(stage) - previousStage
+        if (stageOrder < 0) return true
+        if (stageOrder === 0) {
+          if (previous.userId !== run.userId) throw new CollectionError(409, '工单已关联到另一个平安健康险账号')
+          const timeOrder = Number(lastFeedbackAt ?? 0) - Number(previous.lastFeedbackAt ?? 0)
+          if (timeOrder < 0 || (timeOrder === 0 && previous.lastRun.windowEnd > run.windowEnd)) return true
+        }
       }
       await tx.pinganHealthOrder.upsert({
         where: { pahOrderNo },
         create: { pahOrderNo, userId: run.userId, firstSeenAt: capturedAt, ...data },
-        update: data
+        update: { ...data, userId: run.userId }
       })
       for (const { segmentId, feedbackId, taskId, segmentName, feedbackJson } of feedbacks) {
         const feedback = { taskId, segmentName, capturedAt, feedbackJson: feedbackJson as Prisma.InputJsonObject }
@@ -168,7 +180,7 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
           update: feedback
         })
       }
-      if (abiJobsEnabled && !previous) await enqueueHealthAbiOrder(tx, pahOrderNo)
+      if (abiJobsEnabled && handler && (stage !== 'feedback' || !previous)) await enqueueHealthAbiOrder(tx, pahOrderNo)
       return true
     })
     return { saved }

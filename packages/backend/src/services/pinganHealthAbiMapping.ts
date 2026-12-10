@@ -1,7 +1,7 @@
 import type { HuanyuChannelProductOption } from '../db/remoteDictionary.js'
 
 type Json = Record<string, unknown>
-export type HealthOrderSource = { listJson: unknown; detailJson: unknown; feedback: unknown }
+export type HealthOrderSource = { listJson: unknown; detailJson: unknown; feedback: unknown; stage?: string }
 export const CONSULT_CHANNEL = 'pingan_health_consult'
 export const MEDICAL_CHANNEL = 'pingan_health_medical'
 
@@ -47,7 +47,7 @@ export function healthChannel(source: HealthOrderSource): string | null {
   const category = txt(l.serviceParentTypeDesc)
   const item = txt(l.serviceItemName)
   if ((category === '咨询' && item === '二诊服务') || (category === '号' && item.includes('检查'))) return CONSULT_CHANNEL
-  return ['号', '号床'].includes(category) && /门诊|住院|手术/.test(item) ? MEDICAL_CHANNEL : null
+  return ['号', '床', '号床'].includes(category) && /门诊|住院|手术/.test(item) ? MEDICAL_CHANNEL : null
 }
 
 const concord = /北京协和医院/
@@ -106,8 +106,9 @@ export function selectHealthProduct(source: HealthOrderSource, products: HuanyuC
         rank ? norm(p.name).includes(norm('，' + rank + '）')) : p.name.includes('指定医院指定科室'))))
   } else {
     const inpatient = /住院|手术/.test(item)
-    const hospital = cancelled ? requestedHospital : txt(f.actualAppointmentHospitalName || f.appointmentHospitalName || f.hospitalName || f.appointmentHospitalAddress)
-    const dept = cancelled ? requestedDept : txt(f.actualAppointmentHospitalDepartment || f.appointmentHospitalDepartment)
+    const useRequest = cancelled || source.stage === 'pending' || source.stage === 'working'
+    const hospital = useRequest ? requestedHospital : txt(f.actualAppointmentHospitalName || f.appointmentHospitalName || f.hospitalName || f.appointmentHospitalAddress)
+    const dept = useRequest ? requestedDept : txt(f.actualAppointmentHospitalDepartment || f.appointmentHospitalDepartment)
     const hard = difficult(hospital, dept, inpatient)
     const time = (cancelled ? '' : sla(f.serviceTimeliness)) || requestedTime
     const point = (cancelled ? null : points(f.isPointCare)) ?? points(q.isPointCare)

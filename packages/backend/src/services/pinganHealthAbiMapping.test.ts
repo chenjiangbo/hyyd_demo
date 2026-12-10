@@ -57,6 +57,23 @@ test('explicit alternate patient leaves absent fields empty', () => {
   assert.equal(patient.JZR_NL, null)
 })
 
+test('matches a bed order before feedback using the requested hospital and department', () => {
+  const source = {
+    stage: 'working',
+    listJson: { serviceItemName: '住院协助（普通）', serviceParentTypeDesc: '床' },
+    detailJson: { infos: [
+      section('FWXQ', { hospitalName: '北京协和医院', departmentName: '乳腺外科' }),
+      section('CPJQY', { serviceTimeliness: 'T+10' })
+    ] },
+    feedback: undefined
+  }
+  assert.equal(healthChannel(source), 'pingan_health_medical')
+  assert.equal(selectHealthProduct(source, [
+    product('A', '住院安排协助服务（T+10）', '9918'),
+    product('B', '困难医院-住院安排协助服务（T+10）', '14200')
+  ])?.id, 'B')
+})
+
 test('maps outpatient demographics, contact, disease and the two separate note fields', () => {
   const patient = healthPatient({ infos: [
     section('GHXX', { clientSex: '男', clientAge: '48' }),

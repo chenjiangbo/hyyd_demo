@@ -15,6 +15,8 @@ model Employee {
   taikangAccount          String?                  @map("taikang_account")
   pinganId                String?                  @unique @map("pingan_id")
   pinganHealthUserId      String?                  @unique @db.VarChar(120) @map("pingan_health_user_id")
+  xinhuaUserId            String?                  @unique @db.VarChar(120) @map("xinhua_user_id")
+  xinhuaOrders            XinhuaOrder[]
   pinganHealthRuns        PinganHealthCollectionRun[]
   pinganHealthOrders      PinganHealthOrder[]
   pinganCollectionRuns    PinganCollectionRun[]   @relation("PinganCollector")
@@ -32,6 +34,29 @@ model Employee {
   mobileClientStates      MobileClientState[]
 
   @@map("employees")
+}
+
+model XinhuaOrder {
+  orderNo                       String   @id @db.VarChar(120) @map("order_no")
+  intentBusiState               Int      @map("intent_busi_state")
+  collectorXinhuaUserId         String   @db.VarChar(120) @map("collector_xinhua_user_id")
+  collectorEmployeeId           Int      @map("collector_employee_id")
+  collector                     Employee @relation(fields: [collectorEmployeeId], references: [id], onDelete: Restrict)
+  appointmentOperatorName       String?  @map("appointment_operator_name")
+  appointmentOperatorLoginName  String?  @map("appointment_operator_login_name")
+  appointmentOperatedAt         DateTime? @db.Timestamp(0) @map("appointment_operated_at")
+  completionOperatorName        String?  @map("completion_operator_name")
+  completionOperatorLoginName   String?  @map("completion_operator_login_name")
+  completionOperatedAt          DateTime? @db.Timestamp(0) @map("completion_operated_at")
+  listJson                      Json     @map("list_json")
+  detailJson                    Json     @map("detail_json")
+  operationLogs                 Json     @map("operation_logs")
+  firstSeenAt                   DateTime @db.Timestamp(3) @map("first_seen_at")
+  lastSeenAt                    DateTime @db.Timestamp(3) @map("last_seen_at")
+
+  @@index([collectorEmployeeId])
+  @@index([intentBusiState, lastSeenAt])
+  @@map("xinhua_orders")
 }
 
 model TaikangFormSession {
@@ -228,6 +253,7 @@ model PinganHealthCollectionRun {
 model PinganHealthCollectionPage {
   runId        String   @db.Uuid @map("run_id")
   run          PinganHealthCollectionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  stage        String   @default("feedback") @db.VarChar(16)
   pageNum      Int      @map("page_num")
   totalPages   Int?     @map("total_pages")
   totalCount   Int?     @map("total_count")
@@ -235,7 +261,7 @@ model PinganHealthCollectionPage {
   capturedAt   DateTime @db.Timestamp(3) @map("captured_at")
   error        String?
 
-  @@id([runId, pageNum])
+  @@id([runId, stage, pageNum])
   @@map("pingan_health_collection_pages")
 }
 
@@ -248,7 +274,8 @@ model PinganHealthOrder {
   employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   lastRunId      String   @db.Uuid @map("last_run_id")
   lastRun        PinganHealthCollectionRun @relation(fields: [lastRunId], references: [id], onDelete: Restrict)
-  lastFeedbackAt DateTime @db.Timestamp(3) @map("last_feedback_at")
+  stage          String   @default("feedback") @db.VarChar(16)
+  lastFeedbackAt DateTime? @db.Timestamp(3) @map("last_feedback_at")
   firstSeenAt    DateTime @db.Timestamp(3) @map("first_seen_at")
   lastSeenAt     DateTime @db.Timestamp(3) @map("last_seen_at")
   listJson       Json     @map("list_json")

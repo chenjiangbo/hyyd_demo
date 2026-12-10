@@ -241,8 +241,9 @@ export function registerHealthCollection(backend: Backend): void {
 
     switch (message.action) {
       case 'page': {
-        const { handlerIds: _handlerIds, ...page } = body;
-        await saveHealthRecord('pages', { ...page, userId, runId: lease.runId, capturedAt: new Date().toISOString() });
+        const { handlerIds: _handlerIds, sequence, ...page } = body;
+        await saveHealthRecord('pages', { ...page, pageNum: sequence ?? page.pageNum, sourcePageNum: page.pageNum,
+          userId, runId: lease.runId, capturedAt: new Date().toISOString() });
         return write('pages', userId, lease.runId, body);
       }
       case 'order': {
@@ -258,18 +259,28 @@ export function registerHealthCollection(backend: Backend): void {
           if (!skipped) await saveHealthRecord('orders', { ...record, uploaded });
         }
       }
-      case 'list':
+      case 'list': {
+        const stage = body.stage;
+        const early = stage === 'pending' || stage === 'working';
+        const dates = stage === 'pending'
+          ? { orderCreateDateBegin: body.dateBegin, orderCreateDateEnd: body.dateEnd }
+          : stage === 'working'
+            ? { dispatchDateStart: body.dateBegin, dispatchDateEnd: body.dateEnd }
+            : { orderCreateDateBegin: '', orderCreateDateEnd: '', dispatchDateStart: '', dispatchDateEnd: '',
+                feedbackDateBegin: body.feedbackDateBegin, feedbackDateEnd: body.feedbackDateEnd };
         return sourceRequest(HEALTH_ORIGIN + HEALTH_LIST_PATH, session.headers, {
-          ivTaskStatus: '1006', pahOrderNo: '', policyOrderNo: '', subContractNo: '', clientName: '',
-          contactMobile: '', serviceParentType: '', serviceChildType: '', serviceItemCode: '',
+          ivTaskStatus: early ? '1004' : '1006',
+          ...(early ? { appReceiveFlag: stage === 'pending' ? 'N' : 'Y' } : {}),
+          pahOrderNo: '', policyOrderNo: '', subContractNo: '', clientName: '',
+          contactMobile: '', serviceParentType: early ? 'C' : '', serviceChildType: early ? [] : '', serviceItemCode: early ? [] : '',
           hospitalCountry: '', hospitalProvince: '', hospitalCity: '',
-          orderCreateDateBegin: '', orderCreateDateEnd: '', dispatchDateStart: '', dispatchDateEnd: '',
-          feedbackDateBegin: body.feedbackDateBegin, feedbackDateEnd: body.feedbackDateEnd,
+          ...dates,
           pageNum: body.pageNum, pageSize: 10, userId
         });
+      }
       case 'detail':
         return sourceRequest(HEALTH_ORIGIN + HEALTH_DETAIL_PATH, session.headers, {
-          pahOrderNo: identifier(body.pahOrderNo), isViewOnly: false
+          pahOrderNo: identifier(body.pahOrderNo), isViewOnly: body.stage === 'pending' || body.stage === 'working' ? 'false' : false
         });
       case 'tasks':
         return sourceRequest(HEALTH_AUDIT_ORIGIN + auditPath + 'task/listTask?' +

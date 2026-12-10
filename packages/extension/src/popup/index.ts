@@ -4,6 +4,8 @@ import { exportPinganData, exportPinganLogs } from '../pingan/localStore';
 import { PINGAN_PAUSED_KEY } from '../pingan/types';
 import { HEALTH_LOGIN_KEY, HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY, type CollectionStatus } from '../pinganHealth/types';
 import { exportHealthLogs, exportHealthResults } from '../pinganHealth/localStore';
+import { XINHUA_PAUSED_KEY, XINHUA_STATUS_KEY, type XinhuaStatus } from '../xinhua/collection';
+import { exportXinhuaLogs, exportXinhuaOrders } from '../xinhua/localStore';
 
 /**
  * 寰宇探针 Popup
@@ -94,6 +96,27 @@ async function refreshStatus() {
   }
   await refreshPinganStatus();
   await refreshPinganHealthStatus();
+  await refreshXinhuaStatus();
+}
+
+async function refreshXinhuaStatus(): Promise<void> {
+  const stored = await chrome.storage.local.get([XINHUA_PAUSED_KEY, XINHUA_STATUS_KEY]);
+  const paused = stored[XINHUA_PAUSED_KEY] !== false;
+  const status = stored[XINHUA_STATUS_KEY] as XinhuaStatus | undefined;
+  const labels = {
+    waiting: '等待可用的新华订单页', running: '正在采集', completed: '本轮已完成',
+    partial_failure: '本轮部分失败', error: '采集失败', paused: '本轮已暂停'
+  };
+  $('xinhua-dot').className = paused ? 'dot dot-amber' : 'dot dot-green';
+  $('xinhua-text').textContent = paused ? '已暂停' : '每 30 分钟采集';
+  $('toggle-xinhua-collect').textContent = paused ? '恢复采集' : '暂停采集';
+  $('xinhua-status').textContent = status ? [
+    status.userId ? `新华账号 ${status.userId}` : '',
+    labels[status.state],
+    status.pageNum && status.totalPages ? `第 ${status.pageNum}/${status.totalPages} 页` : '',
+    status.error
+  ].filter(Boolean).join(' · ') : '等待登录新华并打开供应商订单页';
+  $('xinhua-counts').textContent = status ? `已入库 ${status.orderCount} 单 · 错误 ${status.errorCount}` : '尚无采集记录';
 }
 
 async function refreshPinganHealthStatus(): Promise<void> {
@@ -468,10 +491,25 @@ async function clearEditAnalysis() {
     void exportHealthLogs().then(data => downloadJSON(data, `pingan-health-logs-${Date.now()}.json`))
       .catch(error => alert(`导出平安健康险采集日志失败：${String(error)}`));
   });
+  $('toggle-xinhua-collect').addEventListener('click', () => {
+    void (async () => {
+      const stored = await chrome.storage.local.get(XINHUA_PAUSED_KEY);
+      await chrome.storage.local.set({ [XINHUA_PAUSED_KEY]: stored[XINHUA_PAUSED_KEY] === false });
+    })().catch(error => alert(`切换新华采集状态失败：${String(error)}`));
+  });
+  $('download-xinhua-data').addEventListener('click', () => {
+    void exportXinhuaOrders().then(data => downloadJSON(data, `xinhua-orders-${Date.now()}.json`))
+      .catch(error => alert(`导出新华采集结果失败：${String(error)}`));
+  });
+  $('download-xinhua-logs').addEventListener('click', () => {
+    void exportXinhuaLogs().then(data => downloadJSON(data, `xinhua-collection-logs-${Date.now()}.json`))
+      .catch(error => alert(`导出新华采集日志失败：${String(error)}`));
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && (changes[PINGAN_STATUS_STORAGE_KEY] || changes[PINGAN_PAUSED_KEY])) void refreshPinganStatus();
     if (area === 'local' && (changes[HEALTH_STATUS_KEY] || changes[HEALTH_PAUSED_KEY])) void refreshPinganHealthStatus();
     if (area === 'session' && changes[HEALTH_LOGIN_KEY]) void refreshPinganHealthStatus();
+    if (area === 'local' && (changes[XINHUA_STATUS_KEY] || changes[XINHUA_PAUSED_KEY])) void refreshXinhuaStatus();
   });
 
   $('save-config').addEventListener('click', () => {

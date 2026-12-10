@@ -1,4 +1,6 @@
 export const HEALTH_PAUSED_KEY = 'pinganHealthCollectionPaused';
+export const HEALTH_STAGES = ['feedback', 'working', 'pending'] as const;
+export type HealthStage = typeof HEALTH_STAGES[number];
 export const HEALTH_STATUS_KEY = 'pinganHealthCollectionStatus';
 export const HEALTH_LOGIN_KEY = 'pinganHealthLogin';
 export const HEALTH_POLL_INTERVAL_MS = 60 * 60 * 1000;
@@ -65,13 +67,17 @@ const beijing = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium'
 });
 
-export function feedbackWindow(now = new Date()) {
-  const end = beijing.format(now);
+export function healthMonthsBefore(end: string, months: number): string {
   const start = new Date(end.replace(' ', 'T') + 'Z');
   const day = start.getUTCDate();
   start.setUTCDate(1);
-  start.setUTCMonth(start.getUTCMonth() - 1);
+  start.setUTCMonth(start.getUTCMonth() - months);
   const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
   start.setUTCDate(Math.min(day, lastDay));
-  return { windowStart: start.toISOString().slice(0, 19).replace('T', ' '), windowEnd: end };
+  return start.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export function feedbackWindow(now = new Date()) {
+  const end = beijing.format(now);
+  return { windowStart: healthMonthsBefore(end, 1), windowEnd: end };
 }

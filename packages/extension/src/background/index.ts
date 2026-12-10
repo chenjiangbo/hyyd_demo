@@ -15,6 +15,7 @@ import {
 } from '../pingan/localStore';
 import { PINGAN_INSTALL_DATE_KEY } from '../pingan/types';
 import { registerHealthCollection } from '../pinganHealth/background';
+import { registerXinhuaCollection } from '../xinhua/background';
 
 console.log('[寰宇探针] Background Service Worker 已启动');
 
@@ -235,6 +236,7 @@ async function pinganBackendRequest(path: string, init: RequestInit = {}): Promi
 }
 
 registerHealthCollection(pinganBackendRequest);
+registerXinhuaCollection(pinganBackendRequest);
 
 // ─── WebSocket 连接 ──────────────────────────────────────────
 async function getTaikangUser(): Promise<TaikangUser | null> {

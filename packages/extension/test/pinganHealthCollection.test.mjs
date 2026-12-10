@@ -111,6 +111,15 @@ test('collects all pages and optional feedback segments without files', { timeou
     begin: () => ({ runId: 'RUN', userId: 'USER', windowStart, windowEnd }),
     list: body => {
       listRequests.push(body);
+      if (body.stage === 'working') return { pageNo: 1, totalPages: 1, totalCount: 3, dataList: [
+        { pahOrderNo: 'WORKING', actualHandlerId: 'HANDLER_A' },
+        { pahOrderNo: 'SERVICE_ONLY', actualHandlerId: 'HANDLER_A' },
+        { pahOrderNo: 'UNMAPPED_WORKING', actualHandlerId: 'UNKNOWN' }
+      ] };
+      if (body.stage === 'pending') return { pageNo: 1, totalPages: 1, totalCount: 2, dataList: [
+        { pahOrderNo: 'PENDING', createdDate: windowStart },
+        { pahOrderNo: 'TOO_OLD', createdDate: '2026-02-28 11:59:59' }
+      ] };
       return { pageNo: body.pageNum, totalPages: 2, totalCount: rows.length,
         dataList: body.pageNum === 1 ? rows.slice(0, 2) : rows.slice(2) };
     },
@@ -160,14 +169,20 @@ test('collects all pages and optional feedback segments without files', { timeou
   });
   const result = await finished;
   assert.equal(result.state, 'completed');
-  assert.equal(result.orderCount, 3);
+  assert.equal(result.orderCount, 6);
   assert.equal(result.errorCount, 0);
-  assert.deepEqual(pages.map(x => x.pageNum), [1, 2]);
+  assert.deepEqual(pages.map(x => [x.stage, x.pageNum, x.sequence]), [
+    ['feedback', 1, 1], ['feedback', 2, 2], ['working', 1, 3], ['pending', 1, 4]
+  ]);
   assert.deepEqual(Array.from(pages[0].handlerIds), ['HANDLER_A']);
   assert.deepEqual(Array.from(pages[1].handlerIds), ['HANDLER_B', 'HANDLER_A', 'UNKNOWN']);
-  assert.deepEqual(detailRequests, ['SERVICE_ONLY', 'WITH_MESSAGE', 'INPATIENT', 'REJECTED']);
-  assert.ok(listRequests.every(x => x.feedbackDateBegin === '2026-02-28 00:00:00' &&
+  assert.deepEqual(detailRequests, ['SERVICE_ONLY', 'WITH_MESSAGE', 'INPATIENT', 'MISSING_HANDLER', 'REJECTED', 'WORKING', 'PENDING']);
+  assert.ok(listRequests.slice(0, 2).every(x => x.feedbackDateBegin === '2026-02-28 00:00:00' &&
     x.feedbackDateEnd === '2026-03-31 00:00:00'));
+  assert.equal(listRequests[2].dateBegin, '2026-01-31 00:00:00');
+  assert.equal(listRequests[3].dateBegin, '2026-02-28 00:00:00');
+  assert.ok(listRequests.slice(2).every(x => x.dateEnd === '2026-03-31 00:00:00'));
+  assert.ok(captured.slice(-2).every(x => x.lastFeedbackAt === undefined && x.tasksJson === undefined && x.feedbacks.length === 0));
   assert.equal(captured[0].ordId, 'DETAIL-SERVICE_ONLY');
   assert.equal(captured[0].feedbacks.length, 1);
   assert.equal(captured[1].feedbacks.length, 2);

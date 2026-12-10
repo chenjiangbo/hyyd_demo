@@ -1,6 +1,6 @@
 import {
-  errorText, HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY, HEALTH_WORKBENCH_URL, identifier, isHealthPage, object, withoutFiles,
-  type CollectionStatus, type JsonObject
+  errorText, healthMonthsBefore, HEALTH_PAUSED_KEY, HEALTH_STAGES, HEALTH_STATUS_KEY, HEALTH_WORKBENCH_URL, identifier, isHealthPage, object, withoutFiles,
+  type CollectionStatus, type HealthStage, type JsonObject
 } from './types';
 
 type Run = { runId: string; userId: string; windowStart: string; windowEnd: string };
@@ -38,8 +38,8 @@ function actualHandlerId(row: JsonObject): string {
   return id.length <= 120 ? id : '';
 }
 
-function feedbackTime(row: JsonObject): string | undefined {
-  const value = row.lastFeedBackDate;
+function sourceTime(row: JsonObject, stage: HealthStage): string | undefined {
+  const value = stage === 'pending' ? row.createdDate : row.lastFeedBackDate;
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value : undefined;
 }
 
@@ -56,7 +56,7 @@ async function readPage(send: Send, query: JsonObject): Promise<JsonObject> {
   }
 }
 
-async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, lastFeedbackAt: string) {
+async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, stage: HealthStage) {
   const errors: string[] = [];
   const warnings: string[] = [];
   const feedbackErrors = row.serviceItemCode === 'HMM02N009' || row.serviceItemName === '住院协助' ? warnings : errors;
@@ -64,12 +64,12 @@ async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, las
     try { return await read(); }
     catch (error) { issues.push(errorText(`${name}：${errorText(error)}`)); }
   }
-  const detailJson = await attempt('订单详情', async () => withoutFiles(await send('detail', { pahOrderNo })));
+  const detailJson = await attempt('订单详情', async () => withoutFiles(await send('detail', { pahOrderNo, stage })));
   const ordId = detailJson?.ordId == null || detailJson.ordId === '' ? undefined : identifier(detailJson.ordId);
   const taskValue = detailJson?.sopTaskId || row.sopTaskId;
   const sopTaskId = taskValue ? identifier(taskValue) : undefined;
-  const tasksJson = await attempt('作业环节', async () =>
-    objects((await send('tasks', { pahOrderNo })) ?? []).map(withoutFiles), feedbackErrors);
+  const tasksJson = stage === 'feedback' ? await attempt('作业环节', async () =>
+    objects((await send('tasks', { pahOrderNo })) ?? []).map(withoutFiles), feedbackErrors) : undefined;
   const feedbacks = [];
   for (const task of tasksJson ?? []) {
     for (const segment of objects(task.segmentList ?? [])) {
@@ -89,7 +89,8 @@ async function captureOrder(send: Send, row: JsonObject, pahOrderNo: string, las
     }
   }
   const result = object(await send('order', {
-    pahOrderNo, lastFeedbackAt, ordId, sopTaskId, listJson: withoutFiles(row), detailJson, tasksJson, feedbacks, errors
+    pahOrderNo, stage, lastFeedbackAt: stage === 'feedback' ? sourceTime(row, stage) : undefined,
+    ordId, sopTaskId, listJson: withoutFiles(row), detailJson, tasksJson, feedbacks, errors
   }));
   return { saved: result.saved === true, errors, warnings };
 }
@@ -100,6 +101,8 @@ async function collect(run: Run) {
   const seen = new Map<string, string>();
   const saved = new Set<string>();
   let totalPages = 0;
+  let sequence = 0;
+  let scannedPages = 0;
   let errorCount = 0;
   let lastError: string | undefined;
   let state: CollectionStatus['state'] = 'completed';
@@ -115,73 +118,82 @@ async function collect(run: Run) {
     (await chrome.storage.local.get(HEALTH_PAUSED_KEY))[HEALTH_PAUSED_KEY] !== false;
   try {
     await progress();
-    // Filter broadly by calendar date at the source, then enforce the exact rolling window.
-    const query = {
-      feedbackDateBegin: `${windowStart.slice(0, 10)} 00:00:00`,
-      feedbackDateEnd: `${windowEnd.slice(0, 10)} 00:00:00`
-    };
-    for (let pageNum = 1; pageNum <= Math.max(totalPages, 1); pageNum++) {
-      if (await isPaused()) { state = 'paused'; break; }
-      let rows: JsonObject[];
-      let pageTotal: number;
-      let totalCount: number;
-      try {
-        const response = await readPage(send, { ...query, pageNum });
-        if (response.pageNo !== pageNum) throw new Error('接口返回的页码与请求不一致');
-        rows = objects(response.dataList);
-        pageTotal = numberField(response.totalPages);
-        totalCount = numberField(response.totalCount);
-        totalPages = Math.max(totalPages, pageTotal);
-      } catch (error) {
+    const dateBegin = `${windowStart.slice(0, 10)} 00:00:00`;
+    const dateEnd = `${windowEnd.slice(0, 10)} 00:00:00`;
+    const inWindow = (date: string) => date >= windowStart && date <= windowEnd;
+    for (const stage of HEALTH_STAGES) {
+      const priority = HEALTH_STAGES.length - HEALTH_STAGES.indexOf(stage);
+      const query = stage === 'feedback' ? { feedbackDateBegin: dateBegin, feedbackDateEnd: dateEnd }
+        : { dateBegin: stage === 'working' ? `${healthMonthsBefore(windowEnd, 2).slice(0, 10)} 00:00:00` : dateBegin, dateEnd };
+      let stagePages = 1;
+      for (let pageNum = 1; pageNum <= stagePages; pageNum++) {
         if (await isPaused()) { state = 'paused'; break; }
-        await recordError(error, { pageNum });
-        await send('page', { pageNum, error: lastError });
-        if (pageNum === 1) { state = 'error'; break; }
-        continue;
-      }
-      const inWindow = (date: string) => date >= windowStart && date <= windowEnd;
-      const handlerIds = new Set<string>();
-      for (const row of rows) {
-        const date = feedbackTime(row);
-        const handlerId = actualHandlerId(row);
-        if (date && inWindow(date) && handlerId) handlerIds.add(handlerId);
-      }
-      const page = object(await send('page', {
-        pageNum, totalPages: pageTotal, totalCount, rowCount: rows.length, handlerIds: [...handlerIds]
-      }));
-      if (!Array.isArray(page.matchedHandlerIds)) throw new Error('采集后台未返回实际处理人匹配结果');
-      const matchedHandlerIds = new Set(page.matchedHandlerIds);
-      for (const row of rows) {
-        if (await isPaused()) { state = 'paused'; break; }
+        const pageRef = { stage, pageNum, sequence: ++sequence };
+        let rows: JsonObject[];
+        let pageTotal: number;
+        let totalCount: number;
         try {
-          const lastFeedbackAt = feedbackTime(row);
-          if (!lastFeedbackAt) {
-            throw new Error('工单缺少有效的最新反馈时间');
-          }
-          if (!inWindow(lastFeedbackAt) || !matchedHandlerIds.has(actualHandlerId(row))) continue;
-          const pahOrderNo = identifier(row.pahOrderNo);
-          if ((seen.get(pahOrderNo) ?? '') >= lastFeedbackAt) continue;
-          const { saved: stored, errors, warnings } = await captureOrder(send, row, pahOrderNo, lastFeedbackAt);
-          if (!stored) continue;
-          saved.add(pahOrderNo);
-          for (const warning of warnings) {
-            await send('event', { pageNum, pahOrderNo, level: 'warning', message: warning }).catch(() => undefined);
-          }
-          if (errors.length) {
-            for (const error of errors) await recordError(error, { pageNum, pahOrderNo });
-          } else {
-            seen.set(pahOrderNo, lastFeedbackAt);
-          }
-          await delay(200);
+          const response = await readPage(send, { ...query, stage, pageNum });
+          if (response.pageNo !== pageNum) throw new Error('接口返回的页码与请求不一致');
+          rows = objects(response.dataList);
+          pageTotal = numberField(response.totalPages);
+          totalCount = numberField(response.totalCount);
+          stagePages = Math.max(stagePages, pageTotal);
+          totalPages = Math.max(totalPages, sequence + stagePages - pageNum);
         } catch (error) {
           if (await isPaused()) { state = 'paused'; break; }
-          await recordError(error, { pageNum, pahOrderNo: row.pahOrderNo });
+          await recordError(error, pageRef);
+          await send('page', { ...pageRef, error: lastError });
+          if (pageNum === 1) break;
+          continue;
         }
+        scannedPages++;
+        const handlerIds = new Set<string>();
+        for (const row of rows) {
+          const date = sourceTime(row, stage);
+          const handlerId = actualHandlerId(row);
+          if ((stage === 'working' || (date && inWindow(date))) && handlerId) handlerIds.add(handlerId);
+        }
+        const page = object(await send('page', {
+          ...pageRef, totalPages: pageTotal, totalCount, rowCount: rows.length, handlerIds: [...handlerIds]
+        }));
+        if (!Array.isArray(page.matchedHandlerIds)) throw new Error('采集后台未返回实际处理人匹配结果');
+        const matchedHandlerIds = new Set(page.matchedHandlerIds);
+        for (const row of rows) {
+          if (await isPaused()) { state = 'paused'; break; }
+          try {
+            const date = sourceTime(row, stage);
+            if (stage !== 'working') {
+              if (!date) throw new Error(stage === 'pending' ? '工单缺少有效的发单时间' : '工单缺少有效的最新反馈时间');
+              if (!inWindow(date)) continue;
+            }
+            if (String(row.actualHandlerId ?? '').trim() && !matchedHandlerIds.has(actualHandlerId(row))) continue;
+            const pahOrderNo = identifier(row.pahOrderNo);
+            const revision = `${priority}:${stage === 'working' ? '' : date}`;
+            if ((seen.get(pahOrderNo) ?? '') >= revision) continue;
+            const { saved: stored, errors, warnings } = await captureOrder(send, row, pahOrderNo, stage);
+            if (!stored) continue;
+            saved.add(pahOrderNo);
+            for (const warning of warnings) {
+              await send('event', { ...pageRef, pahOrderNo, level: 'warning', message: warning }).catch(() => undefined);
+            }
+            if (errors.length) {
+              for (const error of errors) await recordError(error, { ...pageRef, pahOrderNo });
+            } else {
+              seen.set(pahOrderNo, revision);
+            }
+            await delay(200);
+          } catch (error) {
+            if (await isPaused()) { state = 'paused'; break; }
+            await recordError(error, { ...pageRef, pahOrderNo: row.pahOrderNo });
+          }
+        }
+        await progress(sequence);
+        if (state === 'paused') break;
       }
-      await progress(pageNum);
       if (state === 'paused') break;
     }
-    if (state === 'completed' && errorCount) state = 'partial_failure';
+    if (state === 'completed' && errorCount) state = scannedPages ? 'partial_failure' : 'error';
   } catch (error) {
     state = 'error';
     await recordError(error);

@@ -38,7 +38,7 @@
       .debug-buttons.wide { grid-template-columns: 1fr; margin-top: 8px; }
       .debug-buttons.three { grid-template-columns: 1fr 1fr 1fr; margin-top: 8px; }
       #toggle-collect { background: #d97706; }
-      #toggle-pingan-collect, #toggle-pingan-health-collect { background: #d97706; }
+      #toggle-pingan-collect, #toggle-pingan-health-collect, #toggle-xinhua-collect { background: #d97706; }
       #clear-cache { background: #dc2626; }
       #start-tracking-analysis { background: #2563eb; }
       #start-missing-tracking-analysis { background: #1d4ed8; }
@@ -58,8 +58,8 @@
       #start-edit-batch-case-service { background: #312e81; }
       #download-edit-analysis { background: #059669; }
       #clear-edit-analysis { background: #7c2d12; }
-      #download-pingan-data, #download-pingan-health-data { background: #047857; }
-      #download-pingan-logs, #download-pingan-health-logs { background: #2563eb; }
+      #download-pingan-data, #download-pingan-health-data, #download-xinhua-data { background: #047857; }
+      #download-pingan-logs, #download-pingan-health-logs, #download-xinhua-logs { background: #2563eb; }
       .debug-note { margin-top: 8px; color: #9a3412; font-size: 11px; line-height: 1.45; }
       .analysis-status { margin-top: 8px; color: #374151; font-size: 11px; line-height: 1.45; word-break: break-word; }
     </style>
@@ -127,6 +127,23 @@
       <div class="debug-buttons">
         <button id="download-pingan-health-data">导出采集结果</button>
         <button id="download-pingan-health-logs">导出采集日志</button>
+      </div>
+    </div>
+
+    <div class="separator"></div>
+
+    <div class="debug-section" id="xinhua-section">
+      <div class="debug-title">新华订单采集</div>
+      <div class="row">
+        <span class="label">采集</span>
+        <span class="value"><span class="dot dot-gray" id="xinhua-dot"></span><span id="xinhua-text">检查中…</span></span>
+      </div>
+      <div class="debug-buttons wide"><button id="toggle-xinhua-collect">恢复采集</button></div>
+      <div class="analysis-status" id="xinhua-status">等待登录新华并打开供应商订单页</div>
+      <div class="analysis-status" id="xinhua-counts">尚无采集记录</div>
+      <div class="debug-buttons">
+        <button id="download-xinhua-data">导出采集结果</button>
+        <button id="download-xinhua-logs">导出采集日志</button>
       </div>
     </div>
 

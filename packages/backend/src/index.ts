@@ -31,6 +31,7 @@ import { saveOrderAttachments, saveOrderDetailBundle } from './orderDetail.js'
 import { saveTaikangFormEvent, isTaikangFormRecordingEnabled } from './taikangFormRecording.js'
 import { registerPinganIngestRoutes } from './pinganCollection.js'
 import { registerPinganHealthCollectionRoutes } from './pinganHealthCollection.js'
+import { registerXinhuaCollectionRoutes } from './xinhuaCollection.js'
 import { healthAbiJobsAvailable, startHealthAbiWorker } from './services/pinganHealthAbiWorker.js'
 import { pinganMysqlOrderJobsAvailable, startPinganMysqlOrderWorker } from './services/pinganMysqlOrderWorker.js'
 import { startPinganMedicalMatching } from './services/pinganMedicalMatching.js'
@@ -1089,6 +1090,7 @@ async function start() {
     registerPinganIngestRoutes(server, prisma, minioClient, pinganMysqlJobsEnabled)
     const healthAbiEnabled = await healthAbiJobsAvailable(prisma)
     registerPinganHealthCollectionRoutes(server, prisma, healthAbiEnabled)
+    registerXinhuaCollectionRoutes(server, prisma)
 
     // 4.1 注册管理后台 admin 路由（独立 JWT cookie 鉴权，挂 /api/v1/admin/*）
     registerAdminRoutes(server, prisma, minioClient, minioPublicClient)
