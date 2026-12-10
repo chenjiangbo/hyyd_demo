@@ -4320,6 +4320,7 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
       channel: cleanText(body.financial.channel), originalService: cleanText(body.financial.originalService), originalAmount: cleanText(body.financial.originalAmount),
       service: cleanText(body.financial.service), amount: cleanText(body.financial.amount)
     } : undefined
+    if (cleanText(fields.orderStatus) === '已完成' && (escortList.length === 0 || escortList.some(item => !item.serviceDate))) return reply.status(400).send({ ok: false, error: '订单状态为已完成时，请填写服务日期' })
     if (escortList.length === 0 && !expectedEscorts) return reply.status(400).send({ ok: false, error: '至少保留一条陪诊信息' })
     if (expectedEscorts && (expectedEscorts.some((item: { id: string }) => !item.id) || escortList.some((item) => !item.serviceDate && !item.escortName && !item.id))) return reply.status(400).send({ ok: false, error: '请填写服务日期或陪诊人' })
     if (expectedEscorts && escortList.some((item) => item.phone && !item.escortName)) return reply.status(400).send({ ok: false, error: '请先填写陪诊人，再填写陪诊电话' })
