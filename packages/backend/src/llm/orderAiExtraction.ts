@@ -208,7 +208,7 @@ export const ORDER_AI_PROMPT_RULES = [
   '3. 启动服务时间(service_start_time)：企微或电话中，服务人员首次给客户推荐医生、医院方案或正式展开具体服务介入的时间点。',
   '4. 预约反馈时间(appointment_success_time)：挂号或预约成功后，服务人员在企微/短信/电话中向客户发送预约结果通知/挂号截图/就诊确认的时间点。',
   '5. 最晚取号时间(latest_ticket_time)：挂号单/预约凭证上载明的最晚取号时间或预约看诊时段起始时间（格式 YYYY-MM-DD HH:mm:ss）。',
-  '陪诊日期仅输出到 escort_records 的 service_date：只能依据挂号凭证或标准沟通/派单/预约通知模板中明确的就诊日期，并引用该凭证或模板的来源 ID；通话、普通聊天、可预约时间、举例、计划或待确认日期均不能作为日期依据。原文只明确日期时输出 00:00:00。无合格依据时日期留空。',
+  '陪诊日期仅输出到 escort_records 的 service_date：依据挂号凭证或明确的服务通知、派单、预约通知中的就诊或检查日期，并引用对应来源 ID。注意订单归属，不得串用其他订单；无年份时仅在结合消息日期能确定年份时补全年份。通话、普通聊天、可预约时间、举例、计划或待确认日期均不能作为日期依据。原文只明确日期时输出 00:00:00。无合格依据时日期留空。',
   '有明确改期时，service_date 输出改期后的日期，previous_service_date 输出原日期；未确定或拟议的改期不能作为确定日期。',
   '【陪诊人员信息与多次/多阶段陪诊识别准则（支持门诊+检查多次陪诊）】：',
   '1. 渠道优先级铁律：若在【企业微信（企微 / wxwork）】消息中识别/派发了陪诊人员（escort_name、escort_phone），必须 100% 优先以企微中的陪诊人员信息为准（企微为官方正式协同调度渠道，具有最高权威性，直接覆盖微信中可能存在的旧/初版陪诊人）。企微未提及/未分配时，才以微信派单模板为准兜底。',
@@ -362,28 +362,34 @@ function normalizeEscortRecordsDateTime(value: unknown): unknown {
 
 export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFieldDefinition>, huanyuOrderNos: Set<string>, messages: OrderAiSourceMessage[]): OrderAiFieldCandidate[] {
   const sources = new Map(messages.map((message) => [message.sourceRef ?? `消息#${message.id}`, message]))
-  const datePatternFor = (date: string): RegExp | null => {
+  const datePatternFor = (date: string, source?: OrderAiSourceMessage): RegExp | null => {
     const match = date.match(/^(\d{4})-(\d{2})-(\d{2})/)
     if (!match) return null
     const [, year, month, day] = match
-    return new RegExp(`${year}\\s*[-/.年]\\s*0?${Number(month)}\\s*[-/.月]\\s*0?${Number(day)}(?:日|号)?(?!\\d)`)
+    const full = `${year}\\s*[-/.年]\\s*0?${Number(month)}\\s*[-/.月]\\s*0?${Number(day)}(?:日|号|(?!\\d))`
+    const sourceTime = source?.occurredAt?.getTime()
+    const targetTime = Date.parse(`${year}-${month}-${day}T00:00:00+08:00`)
+    if (sourceTime === undefined || !Number.isFinite(sourceTime) || !Number.isFinite(targetTime) || Math.abs(targetTime - sourceTime) > 31 * 86400000) return new RegExp(full)
+    return new RegExp(`(?:${full}|(?<![\\d年./-])0?${Number(month)}\\s*月\\s*0?${Number(day)}(?:日|号))`)
   }
   const uncertain = /待确认|尚未确定|未确定|未确认|待定|拟定|计划|可能|预计|可预约|备选|例如|举例|拟改|拟调整|暂定/
   const dateLines = (date: string, sourceId: string): string[] => {
     const message = sources.get(sourceId)
-    const pattern = datePatternFor(date)
+    const pattern = datePatternFor(date, message)
     if (!message || !pattern) return []
     const content = message.contentText
     const proof = message.messageKind === 'registration_proof' && !content.includes('独立就诊签到记录素材')
-    const template = /(?:渠道|订单号|申请号)/.test(content) && /(?:就诊人|客户|患者)/.test(content) && /(?:就诊|看诊|预约|服务)(?:日期|时间)/.test(content)
-    if (!proof && !template) return []
+    const notice = /(?:就诊人|客户|患者)/.test(content) && /医院/.test(content) && /陪诊(?:人|电话)/.test(content) && /(?:就诊|看诊|预约|服务|检查)(?:日期|时间)/.test(content)
+    const template = /(?:渠道|订单号|申请号)/.test(content) && /(?:就诊人|客户|患者)/.test(content) && /(?:就诊|看诊|预约|服务|检查)(?:日期|时间)/.test(content)
+    if (!proof && !template && !notice) return []
     if (/(?:就诊|看诊|陪诊|预约|日期|改期)(?:日期|时间|状态)?\s*[：:]\s*(?:待确认|未确认|待定|暂定)/.test(content)) return []
     return content.split(/[\n；;]/).filter(line => {
       if (uncertain.test(line)) return false
       const match = pattern.exec(line)
       if (!match) return false
       const prefix = line.slice(0, match.index)
-      return /(?:就诊|看诊|陪诊|服务|预约)(?:日期|时间|时段)\s*[：:=]?\s*(?:从|为|是)?\s*$/.test(prefix) || /(?:改期至|改期到|改期为|改到|改为|改至|更改为|调整到|调整为|调整至)\s*[：:=]?\s*$/.test(prefix)
+      if (/\d{4}\s*年\s*$/.test(prefix)) return false
+      return /(?:就诊|看诊|陪诊|服务|预约|检查)(?:日期|时间|时段)\s*[：:=]?\s*(?:从|为|是)?\s*$/.test(prefix) || /(?:改期至|改期到|改期为|改到|改为|改至|更改为|调整到|调整为|调整至)\s*[：:=]?\s*$/.test(prefix)
     })
   }
   const supportedDate = (date: string, evidence: Array<{ sourceId: string }>): boolean => {
@@ -444,8 +450,25 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
         const row = item as Record<string, unknown>
         const date = stringValue(row.service_date ?? row.serviceDate)
         const time = date?.match(/^\d{4}-\d{2}-\d{2}\s+(\d{2}):(\d{2})(?::(\d{2}))?/)
+        // AI 经常只输出日期。仅当引用消息中的人员与当前明细一致，且同日时刻唯一时补齐。
+        const escortName = stringValue(row.escort_name ?? row.escortName)
+        const escortPhone = stringValue(row.escort_phone ?? row.escortPhone)
+        const explicitTimes = new Set<string>()
+        if (date && time && time[1] === '00' && time[2] === '00' && (!time[3] || time[3] === '00')) {
+          for (const { sourceId } of evidence) {
+            const source = sources.get(sourceId)
+            if (!source || !escortName || !escortPhone || !source.contentText.includes(escortName) || !source.contentText.includes(escortPhone)) continue
+            const pattern = datePatternFor(date, source)
+            if (!pattern) continue
+            for (const line of dateLines(date, sourceId)) {
+              const match = pattern.exec(line)
+              const found = match && line.slice(match.index + match[0].length).match(/^\s*(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?(?:\D|$)/)
+              if (found && Number(found[1]) < 24 && Number(found[2]) < 60 && Number(found[3] ?? '0') < 60) explicitTimes.add(`${found[1].padStart(2, '0')}:${found[2]}:${found[3] ?? '00'}`)
+            }
+          }
+        }
         const hasTimeEvidence = time && evidence.some(({ sourceId }) => {
-          const pattern = datePatternFor(date!)
+          const pattern = datePatternFor(date!, sources.get(sourceId))
           const timePattern = new RegExp(`^\\s*(?:[T ]|[（(]){0,3}0?${Number(time[1])}[:：]${time[2]}(?:[:：]${time[3] ?? '00'})?(?:\\D|$)`)
           const lines = dateLines(date!, sourceId)
           if (!pattern || !lines.length) return false
@@ -454,7 +477,7 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
           const dates = content.match(/\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}(?:日|号)?/g) ?? []
           const labeledTimes = content.split(/[\n；;]/).flatMap(line => {
             if (uncertain.test(line)) return []
-            const match = line.match(/(?:就诊|看诊|陪诊|服务|预约)(?:时间|时段)\s*[：:=]\s*(\d{1,2}[:：]\d{2}(?::\d{2})?)(?:\D|$)/)
+            const match = line.match(/(?:就诊|看诊|陪诊|服务|预约|检查)(?:时间|时段)\s*[：:=]\s*(\d{1,2}[:：]\d{2}(?::\d{2})?)(?:\D|$)/)
             return match ? [match[1]] : []
           })
           return dates.length === 1 && labeledTimes.length === 1 && timePattern.test(labeledTimes[0])
@@ -472,7 +495,7 @@ export function normalizeCandidates(raw: unknown, allowed: Map<string, OrderAiFi
           if (!newMatch) return false
           return /改期|改到|改为|改至|更改为|调整到|调整为|调整至/.test(afterOld.slice(0, newMatch.index))
         })
-        return { ...row, ...(date && !supportedDate(date, evidence) ? { service_date: '', serviceDate: '' } : time && !hasTimeEvidence ? { service_date: `${date!.slice(0, 10)} 00:00:00`, serviceDate: '' } : {}), ...(!hasChangeEvidence ? { previous_service_date: '', previousServiceDate: '' } : {}) }
+        return { ...row, ...(date && !supportedDate(date, evidence) ? { service_date: '', serviceDate: '' } : explicitTimes.size === 1 ? { service_date: `${date!.slice(0, 10)} ${[...explicitTimes][0]}`, serviceDate: '' } : time && !hasTimeEvidence ? { service_date: `${date!.slice(0, 10)} 00:00:00`, serviceDate: '' } : {}), ...(!hasChangeEvidence ? { previous_service_date: '', previousServiceDate: '' } : {}) }
       })
     }
     if (fieldCode === 'recommended_schemes') {
