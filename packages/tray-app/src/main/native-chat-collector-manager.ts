@@ -9,6 +9,7 @@ import { NativeChatReadLogThrottle } from './native-chat-read-log-throttle'
 import { applyAttachmentUploadLimit, MAX_ATTACHMENT_BYTES } from './native-chat-attachment-limit'
 import { reconcileConversationPendingMedia } from './native-chat-pending-media'
 import { IMAGE_MATCH_CONFIRMATION_ENABLED } from './image-match-confirmation-policy'
+import { readSubscriptionFile } from './subscription-file'
 
 type Channel = 'wechat' | 'wxwork'
 type Session = {
@@ -226,8 +227,10 @@ function parsePendingMediaFile(path: string): PendingMediaMap {
 }
 
 function parseSubscriptionsFile(path: string): Session[] {
-  if (!existsSync(path)) return []
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  const { value, backupPath } = readSubscriptionFile(path)
+  if (backupPath) {
+    console.error(`[native-chat] 本地会话订阅文件损坏，已保留原文件：${backupPath}`)
+  }
   if (!Array.isArray(value)) throw new Error('本地消息订阅文件格式错误')
   for (const session of value) {
     if (!session || typeof session !== 'object' || !['wechat', 'wxwork'].includes(session.channel)

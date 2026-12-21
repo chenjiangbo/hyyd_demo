@@ -25,6 +25,18 @@ class RecordingDiagnostics(private val context: Context) {
         val previous = if (File(context.filesDir, "recording-diagnostics.json").exists() || File(context.filesDir, "recording-diagnostics.json.bak").exists()) JSONObject(output.openRead().bufferedReader().use { it.readText() }) else JSONObject()
         val files = previous.optJSONObject("recordings") ?: JSONObject()
         val callsJson = previous.optJSONObject("calls") ?: JSONObject()
+        // 保留历史核查起点之后的明细；移除已确认重复的目录别名及更早的旧明细。
+        val aliases = scan.directoryDiagnostics.filter { it.status == "同一目录，已跳过" }.map { it.path.trimEnd('/') + "/" }
+        val discarded = mutableListOf<String>()
+        val oldFileKeys = files.keys()
+        while (oldFileKeys.hasNext()) {
+            val key = oldFileKeys.next()
+            val old = files.optJSONObject(key) ?: continue
+            val path = old.optString("path", "")
+            val recordedAt = if (!old.isNull("recordingTime")) old.optLong("recordingTime") else old.optLong("modifiedAt")
+            if (aliases.any { path.startsWith(it) } || (recordedAt > 0 && recordedAt < historyFrom)) discarded.add(key)
+        }
+        discarded.forEach { files.remove(it) }
         val parsed = scan.discoveredRecordings.associateBy { it.file.absolutePath }
         for (call in calls) {
             val id = callId(call)
@@ -58,6 +70,8 @@ class RecordingDiagnostics(private val context: Context) {
         val recordingKeyCounts = scan.discoveredRecordings.groupingBy { "android-recordings/${it.safeName}" }.eachCount()
         val scannedIds = calls.asSequence().map { callId(it) }.toHashSet()
         for (file in scan.discoveredFiles) {
+            val parsedTime = parsed[file.absolutePath]?.timestampMillis ?: file.lastModified()
+            if (parsedTime > 0 && parsedTime < historyFrom) continue
             val id = token(file.absolutePath)
             val old = files.optJSONObject(id) ?: JSONObject()
             val recording = parsed[file.absolutePath]
@@ -78,14 +92,14 @@ class RecordingDiagnostics(private val context: Context) {
                         val durationLimit = RecordingMatchRules.durationToleranceMillis(call.durationSec)
                         val excluded = JSONArray()
                         if (call.callStatus != "answered") excluded.put("通话状态不是已接通")
-                        if (delta !in 0..60_000L) excluded.put("开始时间超出范围")
+                        if (!RecordingMatchRules.timeMatches(recording.timestampMillis, call.startedAtMillis, recording.timestampFromFilename)) excluded.put("开始时间超出范围")
                         if (durationDelta == null) excluded.put("录音时长不可用")
                         else if (abs(durationDelta) > durationLimit) excluded.put("时长差超出范围")
                         val numberMatches = if (recording.phone.isNotBlank()) PhoneNormalizer.normalize(recording.phone) == PhoneNormalizer.normalize(call.phone) else null
                         if (numberMatches == false) excluded.put("号码不一致")
-                        nearby.put(JSONObject().put("callId", callId(call)).put("diagnosticRuleVersion", 4).put("evaluatedAt", now).put("timeDifferenceMs", delta)
+                        nearby.put(JSONObject().put("callId", callId(call)).put("diagnosticRuleVersion", 5).put("evaluatedAt", now).put("timeDifferenceMs", delta)
                             .put("durationDifferenceMs", durationDelta ?: JSONObject.NULL)
-                            .put("withinTimeRule", delta in 0..60_000L)
+                            .put("withinTimeRule", RecordingMatchRules.timeMatches(recording.timestampMillis, call.startedAtMillis, recording.timestampFromFilename))
                             .put("withinDurationRule", durationDelta != null && abs(durationDelta) <= durationLimit)
                             .put("durationToleranceMs", durationLimit)
                             .put("answered", call.callStatus == "answered").put("rawType", call.rawType ?: JSONObject.NULL)
@@ -136,7 +150,7 @@ class RecordingDiagnostics(private val context: Context) {
                 .put("candidateCount", reason?.second ?: (if (unchanged && old.optString("status") == status && !old.isNull("candidateCount")) old.optInt("candidateCount") else JSONObject.NULL))
                 .put("backendCallId", backendCallIds[file.absolutePath] ?: if (unchanged && !old.isNull("backendCallId")) old.optInt("backendCallId") else JSONObject.NULL)
                 .put("lastAttemptAt", if (file.absolutePath in attempted) now else if (unchanged && !old.isNull("lastAttemptAt")) old.optLong("lastAttemptAt") else JSONObject.NULL)
-                .put("lastAttemptRuleVersion", if (file.absolutePath in attempted) 4 else if (unchanged && !old.isNull("lastAttemptRuleVersion")) old.optInt("lastAttemptRuleVersion") else JSONObject.NULL)
+                .put("lastAttemptRuleVersion", if (file.absolutePath in attempted) 5 else if (unchanged && !old.isNull("lastAttemptRuleVersion")) old.optInt("lastAttemptRuleVersion") else JSONObject.NULL)
                 .put("attemptCount", (if (unchanged) old.optInt("attemptCount", 0) else 0) + if (file.absolutePath in attempted) 1 else 0)
                 .put("occupancyChecks", occupancy)
                 .put("historyBackendCandidateStatus", historicalEvidence).put("historyBackendCandidateCallIds", historicalCandidateIds)
@@ -181,9 +195,10 @@ class RecordingDiagnostics(private val context: Context) {
         permissions.put("allFilesAccess", if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager() else JSONObject.NULL)
         val root = JSONObject().put("version", 2).put("appVersion", BuildConfig.VERSION_NAME).put("device", Build.MODEL).put("androidVersion", Build.VERSION.RELEASE).put("permissions", permissions)
             .put("scanAt", now).put("callScanFrom", diagnosticCallFrom).put("recordingScanFrom", floor)
+            .put("totalAudioFiles", scan.totalAudioCount).put("recordingDetailsFrom", historyFrom)
             .put("historyFrom", historyFrom).put("historyReviewComplete", historyComplete)
             .put("callScanError", callScanError ?: JSONObject.NULL).put("processingComplete", processingComplete)
-            .put("matchingRules", JSONObject().put("version", 4).put("maxStartDifferenceMs", 60000)
+            .put("matchingRules", JSONObject().put("version", 5).put("maxStartDifferenceMs", 60000)
                 .put("durationTiers", JSONArray()
                     .put(JSONObject().put("callDurationAtMostSeconds", 10).put("toleranceMs", 3000))
                     .put(JSONObject().put("callDurationAtMostSeconds", 30).put("toleranceMs", 6000))

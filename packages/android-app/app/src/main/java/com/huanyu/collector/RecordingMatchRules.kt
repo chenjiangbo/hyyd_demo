@@ -12,10 +12,13 @@ object RecordingMatchRules {
     fun durationMatches(callDurationSeconds: Int, recordingDurationMillis: Long): Boolean =
         abs(callDurationSeconds * 1000L - recordingDurationMillis) <= durationToleranceMillis(callDurationSeconds)
 
-    fun candidates(calls: List<LocalCall>, recordingStartMillis: Long, recordingDurationMillis: Long): List<LocalCall> =
+    fun timeMatches(recordingStartMillis: Long, callStartMillis: Long, secondPrecision: Boolean): Boolean =
+        recordingStartMillis - callStartMillis in (if (secondPrecision) -999L else 0L)..60_000L
+
+    fun candidates(calls: List<LocalCall>, recordingStartMillis: Long, recordingDurationMillis: Long, secondPrecision: Boolean = false): List<LocalCall> =
         calls.filter {
             it.callStatus == "answered" &&
-                recordingStartMillis - it.startedAtMillis in 0..60_000L &&
+                timeMatches(recordingStartMillis, it.startedAtMillis, secondPrecision) &&
                 durationMatches(it.durationSec, recordingDurationMillis)
         }
 
@@ -23,12 +26,12 @@ object RecordingMatchRules {
     fun afterExcludingOccupied(candidates: List<LocalCall>, isOccupied: (LocalCall) -> Boolean): LocalCall? =
         candidates.filterNot(isOccupied).singleOrNull()
 
-    fun uniqueNumberCandidate(calls: List<LocalCall>, phone: String, recordingStartMillis: Long, recordingDurationMillis: Long): LocalCall? {
+    fun uniqueNumberCandidate(calls: List<LocalCall>, phone: String, recordingStartMillis: Long, recordingDurationMillis: Long, secondPrecision: Boolean = false): LocalCall? {
         val normalized = PhoneNormalizer.normalize(phone)
         if (normalized.isBlank()) return null
         return calls.filter {
             it.callStatus == "answered" &&
-                recordingStartMillis - it.startedAtMillis in 0..60_000L &&
+                timeMatches(recordingStartMillis, it.startedAtMillis, secondPrecision) &&
                 PhoneNormalizer.normalize(it.phone) == normalized &&
                 durationMatches(it.durationSec, recordingDurationMillis)
         }

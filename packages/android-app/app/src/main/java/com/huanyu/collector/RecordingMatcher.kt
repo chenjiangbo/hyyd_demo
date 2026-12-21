@@ -26,11 +26,9 @@ class RecordingMatcher(private val context: Context) {
 
         // 查询包含边界的时间段，不能先过滤非订单或未知号码。
         val calls = CallLogScanner(context).scanSince(recording.timestampMillis - 60_001L)
-        val candidates = RecordingMatchRules.candidates(calls, recording.timestampMillis, duration)
-        val numberCandidates = if (recording.phone.isNotBlank()) calls.filter {
-            it.callStatus == "answered" && recording.timestampMillis - it.startedAtMillis in 0..60_000L &&
-                PhoneNormalizer.normalize(it.phone) == PhoneNormalizer.normalize(recording.phone) &&
-                RecordingMatchRules.durationMatches(it.durationSec, duration)
+        val candidates = RecordingMatchRules.candidates(calls, recording.timestampMillis, duration, recording.timestampFromFilename)
+        val numberCandidates = if (recording.phone.isNotBlank()) candidates.filter {
+            PhoneNormalizer.normalize(it.phone) == PhoneNormalizer.normalize(recording.phone)
         } else candidates
         val initiallySelected = when {
             recording.phone.isNotBlank() -> numberCandidates.singleOrNull()

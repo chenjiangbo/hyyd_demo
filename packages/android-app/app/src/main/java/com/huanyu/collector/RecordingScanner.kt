@@ -52,9 +52,15 @@ class RecordingScanner {
             directoryDiagnostics.add(RecordingDirectoryDiagnostic(it.absolutePath, "不存在"))
         }
         if (existingDirs.isEmpty()) issues.add("未找到预设录音目录，请检查录音设置和文件权限")
+        val visitedDirectories = mutableSetOf<Pair<Long, Long>>()
         existingDirs
             .forEach { dir ->
                 try {
+                    val stat = android.system.Os.stat(dir.absolutePath)
+                    if (!visitedDirectories.add(stat.st_dev to stat.st_ino)) {
+                        directoryDiagnostics.add(RecordingDirectoryDiagnostic(dir.absolutePath, "同一目录，已跳过"))
+                        return@forEach
+                    }
                     if (!dir.canRead() || dir.listFiles() == null) {
                         issues.add("录音目录无法读取: ${dir.absolutePath}")
                         directoryDiagnostics.add(RecordingDirectoryDiagnostic(dir.absolutePath, "无法读取"))
@@ -128,7 +134,9 @@ class RecordingScanner {
     private fun parseRecording(file: File): LocalRecording? {
         val name = file.name
         val compactName = name.replace(Regex("""\s+"""), "")
-        val phone = Regex("""(?:\+?86)?1\d{10}""").find(compactName)?.value
+        val numberPart = compactName.substringBeforeLast('_', compactName).substringAfterLast('@')
+        val phone = Regex("""(?:\+?86)?1\d{10}""").find(numberPart)?.value
+            ?: Regex("""(?<!\d)0\d{9,11}(?!\d)""").find(numberPart)?.value
         val compactTime = Regex("""20\d{12}""").find(name)?.value
         val vivoTime = Regex("""(20\d{2}-\d{2}-\d{2}) (\d{2}-\d{2}-\d{2})""").find(name)
         val tsText = compactTime ?: vivoTime?.value?.replace(Regex("""[- ]"""), "")
@@ -143,7 +151,8 @@ class RecordingScanner {
             phone = phone?.let(PhoneNormalizer::normalize).orEmpty(),
             timestampMillis = timestampMillis,
             safeName = sanitizeFileName("${timestampMillis}_${file.name}"),
-            contactName = contactName
+            contactName = contactName,
+            timestampFromFilename = parsedTime != null
         )
     }
 
@@ -177,5 +186,6 @@ data class LocalRecording(
     val phone: String,
     val timestampMillis: Long,
     val safeName: String,
-    val contactName: String? = null
+    val contactName: String? = null,
+    val timestampFromFilename: Boolean = false
 )

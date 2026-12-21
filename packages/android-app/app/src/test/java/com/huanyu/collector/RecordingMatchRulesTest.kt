@@ -81,4 +81,12 @@ class RecordingMatchRulesTest {
         assertEquals("本机上传情况未确认", RecordingDiagnosticSummary.uploadStatus(emptyList()))
     }
 
+    @Test fun filenameSecondPrecisionAcceptsOnlySameSecond() {
+        assertEquals(true, RecordingMatchRules.timeMatches(10_000, 10_844, true))
+        assertEquals(false, RecordingMatchRules.timeMatches(10_000, 11_000, true))
+        assertEquals(false, RecordingMatchRules.timeMatches(10_000, 10_001, false))
+        assertEquals(true, RecordingMatchRules.timeMatches(10_000, -50_000, true))
+        assertEquals(false, RecordingMatchRules.timeMatches(10_000, -50_001, true))
+    }
+
 }
