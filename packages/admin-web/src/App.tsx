@@ -30,6 +30,7 @@ import TaikangFormSessionPage from './pages/TaikangFormSessionPage'
 import NativeChatCollectionConfigPage from './pages/NativeChatCollectionConfigPage'
 import NativeChatRecordsPage from './pages/NativeChatRecordsPage'
 import ImageAnalysisRecordsPage from './pages/ImageAnalysisRecordsPage'
+import DajiaConfigPage from './pages/DajiaConfigPage'
 
 export default function App(): React.JSX.Element {
   const { status } = useAuth()
@@ -54,6 +55,7 @@ export default function App(): React.JSX.Element {
         <Route path="orders" element={<OrdersPage />} />
         <Route path="orders/:id" element={<OrderDetailPage />} />
         <Route path="pingan-orders" element={<PinganOrdersPage />} />
+        <Route path="dajia-pension" element={<DajiaConfigPage />} />
         <Route path="materials" element={<MaterialsPage />} />
         <Route path="materials/:id" element={<MaterialDetailPage />} />
         <Route path="messages" element={<MessagesPage />} />

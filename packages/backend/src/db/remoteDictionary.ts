@@ -99,6 +99,28 @@ export function getRemoteDictionaryPool(): Pool {
   return readOnlyPool()
 }
 
+export async function listHuanyuVisitCities() {
+  const [rows] = await readOnlyPool().execute<RowDataPacket[]>({
+    sql: `SELECT CAST(X_ID AS CHAR) AS code, TRIM(X_NAME) AS name, TRIM(S_NAME) AS province
+            FROM DIM_CSLB
+           WHERE X_ID IS NOT NULL AND TRIM(X_NAME) <> '' AND TRIM(S_NAME) <> ''
+           ORDER BY S_ID, X_ID`,
+    timeout: 3000
+  })
+  return rows.map(row => ({ code: String(row.code), name: String(row.name), province: String(row.province) }))
+}
+
+export async function findHuanyuVisitCity(code: string): Promise<{ name: string; province: string } | undefined> {
+  const [[city]] = await readOnlyPool().execute<RowDataPacket[]>({
+    sql: `SELECT TRIM(X_NAME) AS name, TRIM(S_NAME) AS province
+            FROM DIM_CSLB
+           WHERE X_ID = ? AND TRIM(X_NAME) <> '' AND TRIM(S_NAME) <> ''
+           LIMIT 1`,
+    timeout: 3000
+  }, [code])
+  return city && { name: String(city.name), province: String(city.province) }
+}
+
 export async function listHuanyuOrderStatuses(): Promise<HuanyuChannelOption[]> {
   const [rows] = await readOnlyPool().execute<RowDataPacket[]>(
     "SELECT DISTINCT TRIM(ZT) AS name FROM HY_D_DDZT WHERE ZT IS NOT NULL AND TRIM(ZT) <> '' ORDER BY name"

@@ -44,6 +44,10 @@ import fastifyMultipart from '@fastify/multipart'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { getEnv } from './env.js'
+import { createDajiaRemote, startDajiaMaintenance } from './dajia/mysql.js'
+import { startDajiaCallbacks } from './dajia/callback.js'
+import { dajiaStatusMonitoringAvailable, startDajiaAbiStatusSync } from './dajia/abiStatus.js'
+import { registerDajiaH5Page, registerDajiaRoutes } from './dajia/routes.js'
 import { ensureHuanyuTables } from './db/ensureHuanyuTables.js'
 import { ensureBOrderFormTables } from './db/ensureBOrderFormTables.js'
 import { ensureReminderTables } from './db/ensureReminderTables.js'
@@ -79,7 +83,14 @@ if (process.env.NODE_ENV !== 'production') {
 const appEnv = getEnv()
 
 const server = fastify({
-  logger: true,
+  logger: {
+    serializers: {
+      req(request) {
+        const url = request.url?.split('?')[0]?.startsWith('/h5/') ? request.url.split('?')[0] : request.url
+        return { method: request.method, url, hostname: request.hostname, remoteAddress: request.ip, remotePort: request.socket?.remotePort }
+      }
+    }
+  },
   bodyLimit: 25 * 1024 * 1024
 })
 
@@ -1085,6 +1096,21 @@ async function start() {
     })
 
     // 4. 注册 REST API 路由
+    const dajiaRemote = createDajiaRemote(appEnv)
+    registerDajiaRoutes(server, prisma, dajiaRemote)
+    const [dajiaSchema] = await prisma.$queryRaw<Array<{ available: boolean; callbacks: boolean }>>`
+      SELECT to_regclass('dajia_pension_rights') IS NOT NULL AS available,
+             to_regclass('dajia_pension_callback_jobs') IS NOT NULL AS callbacks
+    `
+    const stopDajiaMaintenance = dajiaSchema?.available ? startDajiaMaintenance(prisma, server.log) : undefined
+    const stopDajiaCallbacks = dajiaSchema?.callbacks ? startDajiaCallbacks(prisma, server.log) : undefined
+    const stopDajiaAbiStatusSync = await dajiaStatusMonitoringAvailable(prisma) ? startDajiaAbiStatusSync(prisma, server.log) : undefined
+    server.addHook('onClose', async () => {
+      stopDajiaMaintenance?.()
+      await stopDajiaAbiStatusSync?.()
+      await stopDajiaCallbacks?.()
+      await dajiaRemote.close()
+    })
     registerApiRoutes(server, prisma, minioClient, minioPublicClient)
     const pinganMysqlJobsEnabled = await pinganMysqlOrderJobsAvailable(prisma)
     registerPinganIngestRoutes(server, prisma, minioClient, pinganMysqlJobsEnabled)
@@ -1116,6 +1142,8 @@ async function start() {
     } else {
       server.log.info('未发现 admin-web/dist，跳过静态托管（开发期由 vite dev server 提供）')
     }
+
+    await registerDajiaH5Page(server, prisma, join(adminDist, '../dist-h5'))
 
     // 4.3 托管 Chrome 插件分发文件到 /ext/*（自托管强制安装：.crx + update.xml）
     // Chrome 企业策略 ExtensionInstallForcelist 会定期拉 /ext/update.xml 检查更新，

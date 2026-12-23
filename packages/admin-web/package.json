@@ -6,7 +6,8 @@
   "description": "寰宇医道 · 管理后台前端（只读采集监控）",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --config vite.h5.config.ts",
+    "dev:h5": "vite --config vite.h5.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit"
   },

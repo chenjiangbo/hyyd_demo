@@ -1,3 +1,10 @@
+import { DAJIA_H5_API, DAJIA_H5_PATH, DAJIA_LINK, DAJIA_SYNC } from './dajia/protocol.js'
+
+const dajiaPaths = new Set([
+  DAJIA_SYNC, DAJIA_LINK, DAJIA_H5_PATH,
+  DAJIA_H5_API + '/exchange', DAJIA_H5_API + '/session', DAJIA_H5_API + '/visit-cities', DAJIA_H5_API + '/applications'
+])
+
 const mappedAccountIngestPaths = new Set([
   '/api/v1/pingan-health/runs/start',
   '/api/v1/pingan-health/runs/finish',
@@ -8,7 +15,9 @@ const mappedAccountIngestPaths = new Set([
 ])
 
 export function isEmployeeAuthExemptPath(url: string): boolean {
-  return url === '/health' ||
+  const path = url.split('?', 1)[0]
+  return dajiaPaths.has(path) || path.startsWith('/h5/dajia-pension/assets/') ||
+    url === '/health' ||
     url === '/api/v1/login' ||
     url.startsWith('/ws') ||
     url.startsWith('/api/v1/admin') ||

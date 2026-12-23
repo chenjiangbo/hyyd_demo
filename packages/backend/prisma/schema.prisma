@@ -787,3 +787,139 @@ model OutpatientCompletionPreferred {
   updatedAt     DateTime @default(now()) @db.Timestamp(3) @map("updated_at")
   @@map("outpatient_completion_preferred")
 }
+
+
+model DajiaRight {
+  id               BigInt   @id @default(autoincrement())
+  thirdUniqueId    String   @unique @db.VarChar(128) @map("third_unique_id")
+  pccId            String   @unique @db.VarChar(64) @map("pcc_id")
+  packageCode      String   @db.VarChar(64) @map("package_code")
+  status           Int      @db.SmallInt
+  serviceStartTime DateTime @db.Timestamp(0) @map("service_start_time")
+  serviceEndTime   DateTime @db.Timestamp(0) @map("service_end_time")
+  idCardType       String   @db.VarChar(16) @map("id_card_type")
+  idCardNo         String   @db.VarChar(64) @map("id_card_no")
+  customerName     String?  @db.VarChar(80) @map("customer_name")
+  customerPhone    String?  @db.VarChar(21) @map("customer_phone")
+  revision         BigInt   @default(1)
+  syncedRevision   BigInt   @default(0) @map("synced_revision")
+  syncAttempts     Int      @default(0) @map("sync_attempts")
+  nextSyncAt       DateTime? @db.Timestamp(3) @map("next_sync_at")
+  createdAt        DateTime @default(now()) @db.Timestamp(3) @map("created_at")
+  updatedAt        DateTime @updatedAt @db.Timestamp(3) @map("updated_at")
+  tickets          DajiaTicket[]
+  applications     DajiaApplication[]
+
+  @@index([nextSyncAt])
+  @@map("dajia_pension_rights")
+}
+
+model DajiaNonce {
+  accessKey      String @db.VarChar(128) @map("access_key")
+  nonce          String @db.VarChar(10)
+  expiresAt      DateTime @db.Timestamp(3) @map("expires_at")
+
+  @@id([accessKey, nonce])
+  @@index([expiresAt])
+  @@map("dajia_pension_nonces")
+}
+
+model DajiaTicket {
+  id          String @id @db.Char(64)
+  rightId     BigInt @map("right_id")
+  right       DajiaRight @relation(fields: [rightId], references: [id])
+  serviceCode String @db.VarChar(32) @map("service_code")
+  expiresAt   DateTime @db.Timestamp(3) @map("expires_at")
+  redeemedAt  DateTime? @db.Timestamp(3) @map("redeemed_at")
+
+  @@index([expiresAt])
+  @@map("dajia_pension_tickets")
+}
+
+model DajiaSession {
+  id          String @id @db.Char(64)
+  publicRef   String @unique @db.Uuid @map("public_ref")
+  rightId     BigInt @map("right_id")
+  serviceCode String @db.VarChar(32) @map("service_code")
+  expiresAt   DateTime @db.Timestamp(3) @map("expires_at")
+  resumedApplicationId String? @db.Uuid @map("resumed_application_id")
+  resumedApplication DajiaApplication? @relation(fields: [resumedApplicationId], references: [id], onDelete: SetNull)
+
+  @@index([expiresAt])
+  @@map("dajia_pension_sessions")
+}
+
+model DajiaApplication {
+  id           String @id @db.Uuid
+  applicationNo String @unique @db.VarChar(50) @map("application_no")
+  sessionRef   String @unique @db.Uuid @map("session_ref")
+  rightId      BigInt @map("right_id")
+  right        DajiaRight @relation(fields: [rightId], references: [id])
+  serviceCode  String @db.VarChar(32) @map("service_code")
+  status       String @default("SUBMITTED") @db.VarChar(24)
+  contactName  String @db.VarChar(80) @map("contact_name")
+  contactPhone String @db.VarChar(21) @map("contact_phone")
+  idCardType   String? @db.VarChar(80) @map("id_card_type")
+  idCardNo     String? @db.VarChar(64) @map("id_card_no")
+  diseaseDescription String? @map("disease_description")
+  visitCityCode String? @db.VarChar(20) @map("visit_city_code")
+  visitCityName String? @map("visit_city_name")
+  visitProvinceName String? @map("visit_province_name")
+  patientGender String? @db.VarChar(4) @map("patient_gender")
+  secondContactName String? @map("second_contact_name")
+  secondContactPhone String? @map("second_contact_phone")
+  preferredHospital String? @map("preferred_hospital")
+  preferredDepartment String? @map("preferred_department")
+  preferredTime DateTime? @db.Timestamp(0) @map("preferred_time")
+  examinationItem String? @map("examination_item")
+  requestRemark String? @map("request_remark")
+  abiOrderNo String? @unique @db.VarChar(50) @map("abi_order_no")
+  abiConfirmedAt DateTime? @db.Timestamp(3) @map("abi_confirmed_at")
+  resumedSessions DajiaSession[]
+  callbackJobs DajiaCallbackJob[]
+  createdAt    DateTime @default(now()) @db.Timestamp(3) @map("created_at")
+  updatedAt    DateTime @updatedAt @db.Timestamp(3) @map("updated_at")
+
+  @@index([rightId, serviceCode, createdAt])
+  @@map("dajia_pension_applications")
+}
+
+model DajiaCallbackJob {
+  applicationId String @db.Uuid @map("application_id")
+  application DajiaApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  eventStatus String @db.VarChar(24) @map("event_status")
+  usedDate DateTime? @db.Date @map("used_date")
+  state String @default("PENDING") @db.VarChar(16)
+  attempts Int @default(0)
+  nextAttemptAt DateTime? @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'::text)")) @db.Timestamp(3) @map("next_attempt_at")
+  leaseId String? @db.Uuid @map("lease_id")
+  leaseUntil DateTime? @db.Timestamp(3) @map("lease_until")
+  lastHttpStatus Int? @map("last_http_status")
+  lastPartnerCode String? @db.VarChar(32) @map("last_partner_code")
+  lastError String? @db.VarChar(64) @map("last_error")
+  partnerRecordId String? @db.VarChar(128) @map("partner_record_id")
+  updatedAt DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'::text)")) @db.Timestamp(3) @map("updated_at")
+
+  @@id([applicationId, eventStatus])
+  @@index([state, nextAttemptAt], map: "dajia_pension_callback_jobs_state_next_idx")
+  @@map("dajia_pension_callback_jobs")
+}
+
+model DajiaAudit {
+  id             BigInt @id @default(autoincrement())
+  traceId        String @db.VarChar(128) @map("trace_id")
+  event          String @db.VarChar(32)
+  thirdUniqueId  String? @db.VarChar(128) @map("third_unique_id")
+  pccId          String? @db.VarChar(64) @map("pcc_id")
+  code           String @db.VarChar(8)
+  httpStatus     Int @db.SmallInt @map("http_status")
+  elapsedMs      Int @map("elapsed_ms")
+  requestData    Json @map("request_data")
+  responseData   Json @map("response_data")
+  steps          Json
+  createdAt      DateTime @default(now()) @db.Timestamp(3) @map("created_at")
+
+  @@index([createdAt])
+  @@index([thirdUniqueId, createdAt])
+  @@map("dajia_pension_audit")
+}

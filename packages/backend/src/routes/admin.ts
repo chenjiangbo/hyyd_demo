@@ -1,3 +1,5 @@
+import { registerDajiaAdminRoutes } from '../dajia/routes.js'
+import { DAJIA_CHANNEL_BUSINESS_KEY } from '../taikangHuanyuChannelMapping.js'
 import { triggerOrderAiAnalysis } from '../jobs/orderAiSchedule.js'
 /**
  * 管理后台（admin-web）专用 REST + WS 路由。
@@ -59,7 +61,8 @@ const CHANNEL_BUSINESS_CONFIG = {
   register_assist: '泰康挂号协助',
   pingan: '平安好医生',
   pingan_health_consult: '平安健康险二诊／检查',
-  pingan_health_medical: '平安健康险门诊／住院'
+  pingan_health_medical: '平安健康险门诊／住院',
+  [DAJIA_CHANNEL_BUSINESS_KEY]: '大家养老'
 } as const
 type ChannelBusinessKey = keyof typeof CHANNEL_BUSINESS_CONFIG
 
@@ -334,6 +337,8 @@ export function registerAdminRoutes(
       }
     })
 
+    registerDajiaAdminRoutes(fastify, prisma)
+
     // ───── 1. 登录 / 登出 / 当前管理员 ─────
     fastify.post('/api/v1/admin/login', async (request, reply) => {
       const body = (request.body ?? {}) as { password?: string }
@@ -513,6 +518,7 @@ export function registerAdminRoutes(
            WHEN 'pingan' THEN 3
            WHEN 'pingan_health_consult' THEN 4
            WHEN 'pingan_health_medical' THEN 5
+           WHEN ${DAJIA_CHANNEL_BUSINESS_KEY} THEN 6
            ELSE 99
          END
       `
