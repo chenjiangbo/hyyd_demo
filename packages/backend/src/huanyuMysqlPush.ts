@@ -200,7 +200,8 @@ export async function createHuanyuOrderOnMysql(row: Record<string, unknown>, con
     'JZR_JSMC', 'JZR_JSGX', 'JZR_JSLXFS', 'JZR_JB', 'JZR_BZ',
     'YYQDLX', 'isStrickenCase', 'xtsj_', 'BBQ_XQ', 'DATE_XQ', 'BBQ_YD', 'DATE_YD', 'updated_at'
   ] as const
-  const insertColumns = Object.hasOwn(row, 'JZR_ZJHM') ? [...columns, 'JZR_ZJHM'] : columns
+  const optionalColumns = ['JZR_ZJHM', 'expectedProvince', 'expectedCity', 'expectedHospital', 'expectedDepartment'] as const
+  const insertColumns = [...columns, ...optionalColumns.filter(column => Object.hasOwn(row, column))]
   const creationValues: Record<string, string> = {
     updated_at: 'UTC_TIMESTAMP() + INTERVAL 8 HOUR',
     xtsj_: "DATE_FORMAT(NOW(), '%Y%m%d%H%i%s')",

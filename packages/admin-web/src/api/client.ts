@@ -49,6 +49,44 @@ import type {
 
 export type HyhomeOrderSite = { origin: string; origins: string[]; listResourceId: string; detailResourceId: string }
 
+export type DajiaCredentialKey = 'accessKey' | 'signingKey' | 'aesKey' | 'openApiTicket' | 'callbackSecureKey' | 'callbackUrl' | 'callbackSystemCode'
+export type DajiaCallbackJob = {
+  applicationNo: string
+  eventStatus: 'SUBMITTED' | 'CANCEL' | 'ABNORMAL_CANCEL' | 'CONSUMED'
+  state: 'PENDING' | 'SENDING' | 'RETRY' | 'FAILED' | 'UNKNOWN' | 'SUCCEEDED'
+  waitingForSubmitted: boolean
+  attempts: number
+  nextAttemptAt: string | null
+  httpStatus: number | null
+  partnerCode: string | null
+  lastError: string | null
+  recordId: string | null
+}
+export type DajiaCredentialStatus = {
+  editable: boolean
+  updatedAt: string | null
+  ready: boolean
+  configured: Record<DajiaCredentialKey, boolean>
+  values: Partial<Record<DajiaCredentialKey, string>>
+  error: string | null
+}
+export type DajiaConfig = { origin: string | null; allowedOrigins: string[]; path: string }
+export type DajiaLogFilters = Partial<Record<'event' | 'code' | 'thirdUniqueId' | 'pccId' | 'linkId' | 'from' | 'to' | 'beforeId', string>>
+export type DajiaLogRow = {
+  id: string
+  traceId: string
+  event: string
+  thirdUniqueId: string | null
+  pccId: string | null
+  code: string
+  httpStatus: number
+  elapsedMs: number
+  requestData: unknown
+  responseData: unknown
+  steps: unknown
+  createdAt: string
+}
+
 export type {
   SmsConfig,
   SmsConfigResponse,
@@ -177,7 +215,7 @@ export interface HuanyuChannelOption {
 }
 
 export interface TaikangHuanyuChannelMapping {
-  businessKey: 'green_pass' | 'register_assist' | 'pingan' | 'pingan_health_consult' | 'pingan_health_medical'
+  businessKey: 'green_pass' | 'register_assist' | 'pingan' | 'pingan_health_consult' | 'pingan_health_medical' | 'dajia_pension'
   businessName: string
   huanyuChannelId: string | null
   huanyuChannelName: string | null
@@ -190,7 +228,7 @@ interface ApiEnvelope<T> {
   error?: string
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, responseMode: 'data' | 'envelope' = 'data'): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> ?? {})
@@ -228,10 +266,35 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new Error(json?.error ?? `HTTP ${res.status} ${res.statusText}`)
   }
   if (json?.error) throw new Error(json.error)
-  return (json?.data ?? (json as unknown as T))
+  return responseMode === 'envelope' ? json as unknown as T : (json?.data ?? (json as unknown as T))
 }
 
+const DAJIA_ADMIN = '/api/v1/admin/dajia-pension'
+
 export const adminApi = {
+  dajiaConfig: () => request<DajiaConfig>(DAJIA_ADMIN + '/config'),
+  saveDajiaOrigin: (origin: string) => request<Pick<DajiaConfig, 'origin' | 'path'>>(DAJIA_ADMIN + '/config', {
+    method: 'PUT', headers: { 'X-Dajia-Admin': 'address' }, body: JSON.stringify({ origin })
+  }),
+  dajiaCredentials: () => request<DajiaCredentialStatus>(DAJIA_ADMIN + '/credentials', {
+    headers: { 'X-Dajia-Admin': 'credentials' }
+  }),
+  saveDajiaCredentials: (patch: Partial<Record<DajiaCredentialKey, string>>) =>
+    request<DajiaCredentialStatus>(DAJIA_ADMIN + '/credentials', {
+      method: 'PUT', headers: { 'X-Dajia-Admin': 'credentials' }, body: JSON.stringify(patch)
+    }),
+  dajiaCallbacks: (applicationNo: string, page: number) =>
+    request<{ data: DajiaCallbackJob[]; hasNextPage: boolean }>(DAJIA_ADMIN + '/callbacks' + qs({ applicationNo, page }), {}, 'envelope'),
+  retryDajiaCallback: (job: Pick<DajiaCallbackJob, 'applicationNo' | 'eventStatus'> & { state: 'FAILED' | 'UNKNOWN'; confirmedNotReceived: boolean }) =>
+    request(DAJIA_ADMIN + '/callbacks/retry', {
+      method: 'POST', headers: { 'X-Dajia-Admin': 'callback' }, body: JSON.stringify(job)
+    }),
+  async dajiaLogs(filters: DajiaLogFilters) {
+    const { data, nextBeforeId } = await request<{ data: DajiaLogRow[]; nextBeforeId: string | null }>(
+      DAJIA_ADMIN + '/logs' + qs(filters), {}, 'envelope'
+    )
+    return { rows: data, nextBeforeId }
+  },
   taikangFormRecordingConfig: () => request<{ enabled: boolean }>('/api/v1/admin/taikang-form-recording-config'),
   setTaikangFormRecordingConfig: (enabled: boolean) => request<{ enabled: boolean }>('/api/v1/admin/taikang-form-recording-config', { method: 'PUT', body: JSON.stringify({ enabled }) }),
   imageAnalysisRecords(cursor?: string, filter?: 'all' | 'awaiting' | 'waiting_image' | 'completed') {

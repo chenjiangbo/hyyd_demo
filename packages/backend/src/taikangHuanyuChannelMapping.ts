@@ -1,17 +1,21 @@
 import type { PrismaClient } from '@prisma/client'
 
 export type TaikangBusinessKey = 'green_pass' | 'register_assist'
+export const DAJIA_CHANNEL_BUSINESS_KEY = 'dajia_pension'
+type HuanyuChannelBusinessKey = TaikangBusinessKey | typeof DAJIA_CHANNEL_BUSINESS_KEY
 
-export interface TaikangHuanyuChannelMapping {
-  businessKey: TaikangBusinessKey
+interface HuanyuChannelMapping<BusinessKey extends HuanyuChannelBusinessKey> {
+  businessKey: BusinessKey
   businessName: string
   huanyuChannelId: string | null
   huanyuChannelName: string | null
   enabled: boolean
 }
 
-type MappingRow = {
-  business_key: TaikangBusinessKey
+export type TaikangHuanyuChannelMapping = HuanyuChannelMapping<TaikangBusinessKey>
+
+type MappingRow<BusinessKey extends HuanyuChannelBusinessKey> = {
+  business_key: BusinessKey
   business_name: string
   huanyu_channel_id: string | null
   huanyu_channel_name: string | null
@@ -24,11 +28,11 @@ export function taikangBusinessKeyOf(poolType: string | null | undefined): Taika
 }
 
 /** 只读取后台已配置且启用的渠道映射。 */
-export async function findTaikangHuanyuChannelMapping(
+export async function findHuanyuChannelMapping<BusinessKey extends HuanyuChannelBusinessKey>(
   prisma: PrismaClient,
-  businessKey: TaikangBusinessKey
-): Promise<TaikangHuanyuChannelMapping | null> {
-  const rows = await prisma.$queryRaw<MappingRow[]>`
+  businessKey: BusinessKey
+): Promise<HuanyuChannelMapping<BusinessKey> | null> {
+  const rows = await prisma.$queryRaw<MappingRow<BusinessKey>[]>`
     SELECT business_key, business_name, huanyu_channel_id, huanyu_channel_name, enabled
       FROM taikang_huanyu_channel_mappings
      WHERE business_key = ${businessKey}
@@ -44,4 +48,10 @@ export async function findTaikangHuanyuChannelMapping(
     huanyuChannelName: row.huanyu_channel_name,
     enabled: row.enabled
   }
+}
+
+export function findTaikangHuanyuChannelMapping(
+  prisma: PrismaClient, businessKey: TaikangBusinessKey
+): Promise<TaikangHuanyuChannelMapping | null> {
+  return findHuanyuChannelMapping(prisma, businessKey)
 }

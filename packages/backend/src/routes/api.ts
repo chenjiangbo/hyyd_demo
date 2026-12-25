@@ -8,6 +8,8 @@ import { scheduleTranscription } from '../asr/transcribeScheduler.js'
 import { broadcastAdmin } from './adminBus.js'
 import { getEnv } from '../env.js'
 import { extractOrderCandidate, resolveOrder, type OrderNoEntry } from '../lib/orderNoMatch.js'
+import { dajiaStatusMonitoringAvailable, findInFlightDajiaApplication, syncDajiaAbiOrder } from '../dajia/abiStatus.js'
+import { errorCode as dajiaErrorCode } from '../dajia/audit.js'
 import { parseEscortDispatchTemplate } from '../lib/escortTemplateMatch.js'
 import { parseChatTime } from '../lib/chatTimeParser.js'
 import { getNativeChatCollectionConfig, getDisabledNativeChatEmployees } from '../services/nativeChatCollectionConfig.js'
@@ -4292,6 +4294,26 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
     }
   })
 
+  fastify.route<{ Params: { orderNo: string } }>({
+    method: ['GET', 'POST'], url: '/api/v1/pet/dajia-order-status/:orderNo', async handler(request, reply) {
+      if (!request.employee) return reply.status(401).send({ error: '未登录' })
+      const { orderNo } = request.params
+      if (!/^[A-Za-z0-9-]{6,50}$/.test(orderNo)) return reply.status(400).send({ error: '订单号格式无效' })
+      reply.header('Cache-Control', 'no-store')
+      if (request.method === 'GET') {
+        const enabled = await dajiaStatusMonitoringAvailable(prisma) && Boolean(await findInFlightDajiaApplication(prisma, orderNo))
+        return { enabled }
+      }
+      try {
+        await syncDajiaAbiOrder(prisma, request.log, orderNo, 'ABI_REPORT')
+        return { ok: true }
+      } catch (error) {
+        request.log.warn({ databaseCode: dajiaErrorCode(error) }, 'ABI 报表保存后的大家养老状态核对失败')
+        return reply.status(503).send({ error: '暂时无法核对订单状态' })
+      }
+    }
+  })
+
   // 浮动精灵一键填单：维表检查/确认沿用客户端规则，但订单只直接写远端 MySQL，不落本地快照。
   fastify.post('/api/v1/pet/huanyu-order-update', async (request, reply) => {
     if (!request.employee) return reply.status(401).send({ error: '未登录' })
@@ -4418,6 +4440,9 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
           serviceDate: times.escorts[index],
           sequence: item.sequence
         })).filter((item) => Boolean(item.escortId) || Boolean(expectedEscorts && (item.id || item.serviceDate)))
+      })
+      void syncDajiaAbiOrder(prisma, request.log, orderNo, 'PET_FILL').catch(error => {
+        request.log.warn({ databaseCode: dajiaErrorCode(error) }, '精灵填单后的大家养老状态核对失败')
       })
       return reply.send({ ok: true, orderNo, escortCount: update.escortCount, escortIds: update.escortIds, needResetMasterData })
     } catch (error) {

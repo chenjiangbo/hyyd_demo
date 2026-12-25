@@ -46,6 +46,7 @@ COPY --from=build /app/packages/backend/public packages/backend/public
 COPY --from=build /app/packages/backend/prisma packages/backend/prisma
 COPY --from=build /app/packages/backend/node_modules packages/backend/node_modules
 COPY --from=build /app/packages/admin-web/dist packages/admin-web/dist
+COPY --from=build /app/packages/admin-web/dist-h5 packages/admin-web/dist-h5
 COPY --from=build /app/packages/shared-types/package.json packages/shared-types/package.json
 COPY --from=build /app/packages/shared-types/src packages/shared-types/src
 

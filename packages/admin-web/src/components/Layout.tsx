@@ -9,6 +9,7 @@ const NAV_ITEMS: Array<{ to: string; label: string; icon: string; end?: boolean 
   { to: '/employees', label: '员工', icon: '☻' },
   { to: '/orders', label: '订单', icon: '▤' },
   { to: '/pingan-orders', label: '平安好医生订单', icon: '▤' },
+  { to: '/dajia-pension', label: '大家养老对接', icon: '⇄' },
   { to: '/materials', label: '素材', icon: '✎' },
   { to: '/messages', label: '消息', icon: '✉' },
   { to: '/calls', label: '通话', icon: '☎' },
