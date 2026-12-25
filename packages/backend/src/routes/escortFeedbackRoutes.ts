@@ -1,9 +1,10 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { PrismaClient } from '@prisma/client'
 import * as Minio from 'minio'
-import { findRemoteReminderOrder, listHuanyuEscorts, listRemoteEscortReminderDetails } from '../db/remoteDictionary.js'
+import { findRemoteReminderOrder, findHuanyuDepartmentById, listHuanyuEscorts, listRemoteEscortReminderDetails, readEscortReminderDisplay } from '../db/remoteDictionary.js'
 import { createEscortRejectReminderForFeedback } from '../jobs/orderReminderSchedule.js'
 import { normalizeReminderDate, sameEscortId } from '../jobs/orderReminderRules.js'
+import { findEscortFeedbackLink, isEscortFeedbackLinkCode } from '../services/escortFeedbackLinks.js'
 
 interface EscortFeedbackInfoQuery {
   orderNo?: string
@@ -22,6 +23,7 @@ interface EscortFeedbackSubmitBody {
   serviceDate?: string
   willAttend: boolean
   screenshotUrl?: string
+  contactedCustomer?: boolean | null
   remark?: string
 }
 
@@ -40,12 +42,19 @@ export function registerEscortFeedbackRoutes(
   fastify.get<{ Querystring: EscortFeedbackInfoQuery }>(
     '/api/v1/escort-feedback/info',
     async (request: FastifyRequest<{ Querystring: EscortFeedbackInfoQuery }>, reply: FastifyReply) => {
-      const { orderNo, type = 'pre_day', pzrDetailId } = request.query
+      const { orderNo, type = 'pre_day' } = request.query
+      let { pzrDetailId } = request.query
       if (!orderNo || !orderNo.trim()) {
         return reply.status(400).send({ error: 'orderNo 必填' })
       }
 
-      const cleanOrderNo = orderNo.trim()
+      const linkCode = orderNo.trim()
+      const link = isEscortFeedbackLinkCode(linkCode) ? await findEscortFeedbackLink(prisma, linkCode) : null
+      if (isEscortFeedbackLinkCode(linkCode) && (!link || link.feedbackType !== type)) {
+        return reply.status(404).send({ error: '链接无效，请联系客户经理确认' })
+      }
+      if (link) pzrDetailId = link.pzrDetailId
+      const cleanOrderNo = link?.huanyuOrderNo || linkCode
 
       // 通过本地 B 端订单及 H 订单关联表识别当前 H 单；H2 也能定位到同一 B 端订单。
       let order = await prisma.order.findFirst({
@@ -73,6 +82,10 @@ export function registerEscortFeedbackRoutes(
         linkedOrders[0]?.huanyu_order_no || order?.huanyuOrderNo || ''
       ).trim()
 
+      if (!currentHuanyuOrderNo) {
+        return reply.status(404).send({ error: '未找到对应订单，请联系客户经理确认链接' })
+      }
+
       // 陪诊明细始终按当前寰宇订单号从远程库读取，不从本地镜像或 B 端号拼查。
       const pzrRows = currentHuanyuOrderNo
         ? (await listRemoteEscortReminderDetails(currentHuanyuOrderNo))
@@ -93,7 +106,12 @@ export function registerEscortFeedbackRoutes(
         pzrName: String(item.PZR || '').trim(),
         serviceDate: String(item.BBQ_FW || '').trim()
       }))
-      if (!pzrDetailId && escortDetails.length > 1) {
+      if (pzrRows.length === 0) {
+        return reply.status(404).send({ error: '未找到陪诊安排，请联系客户经理确认' })
+      }
+      const matchingRows = pzrRows.filter((item) => normalizeReminderDate(item.BBQ_FW) === requiredDate)
+      // 旧链接没有明细标识，保留原有的多明细选择行为。
+      if (!pzrDetailId && matchingRows.length > 1) {
         return reply.send({ data: {
           requiresEscortSelection: true,
           orderNo: order?.sourceOrderNo || '',
@@ -101,16 +119,14 @@ export function registerEscortFeedbackRoutes(
           escortDetails
         } })
       }
-      if (!pzrDetailId && pzrRows.length > 0 && escortDetails.length === 0) {
+      if (!pzrDetailId && matchingRows.length === 0) {
         return reply.status(409).send({ error: '当前反馈批次没有对应服务日期的陪诊明细' })
       }
       const dbPzr = pzrDetailId
         ? pzrRows.find((item) => String(item.pzr_detail_id) === pzrDetailId)
-        : escortDetails.length === 1
-          ? pzrRows.find((item) => String(item.pzr_detail_id) === escortDetails[0].pzrDetailId)
-          : pzrRows[0]
-      if ((pzrDetailId && !dbPzr?.pzr_detail_id) || (!pzrDetailId && pzrRows.length > 1)) {
-        return reply.status(409).send({ error: '陪诊明细已变更，请重新打开反馈链接' })
+        : matchingRows.length === 1 ? matchingRows[0] : undefined
+      if (!dbPzr?.pzr_detail_id || (link && (!sameEscortId(dbPzr.PZR, link.pzrId) || normalizeReminderDate(dbPzr.BBQ_FW) !== link.serviceDate))) {
+        return reply.status(409).send({ error: pzrDetailId ? '陪诊明细已变更，请联系客户经理确认' : '无法确定对应的陪诊安排，请联系客户经理确认' })
       }
 
       // 若远程陪诊明细尚未落实，则读取当前寰宇订单对应的 AI 候选。
@@ -144,10 +160,16 @@ export function registerEscortFeedbackRoutes(
         ? await findRemoteReminderOrder(order?.sourceOrderNo || '', currentHuanyuOrderNo)
         : null
       const customerName = String(order?.customerName || '').trim() || remoteOrder?.customerName || '客户'
-      const hospital = remoteOrder?.hospitalName || aiHospital || '以约定的为准'
-      const dept = remoteOrder?.departmentName || aiDepartment || '以约定的为准'
+      const display = currentHuanyuOrderNo
+        ? await readEscortReminderDisplay(currentHuanyuOrderNo, String(dbPzr?.pzr_detail_id || ''))
+        : null
+      const hospital = display?.hospital || (aiHospital && !/^\d+$/.test(aiHospital) ? aiHospital : '') || '以约定的为准'
+      const deptValue = remoteOrder?.departmentName || aiDepartment || ''
+      const dept = /^\d+$/.test(deptValue)
+        ? (await findHuanyuDepartmentById(deptValue))?.name || ''
+        : deptValue
       const pzrId = (dbPzr?.PZR ? String(dbPzr.PZR).trim() : null) || aiEscortName || ''
-      let pzrName = pzrId || '陪诊人员'
+      let pzrName = display?.escort || pzrId || '陪诊人员'
       let dictionaryPhone = ''
 
       // 从远端 MySQL 字典库 (dim_hy_pzr) 获取陪诊人姓名与默认手机号
@@ -156,11 +178,11 @@ export function registerEscortFeedbackRoutes(
           const escorts = await listHuanyuEscorts(pzrId)
           const matched = escorts.find((e) => e.id === pzrId || e.name === pzrId)
           if (matched) {
-            pzrName = matched.name || pzrId
+            pzrName = matched.name || pzrName
             if (matched.phone) dictionaryPhone = String(matched.phone).trim()
           }
-        } catch {
-          // 远端 MySQL 异常时保留当前姓名/编号，手机号继续回退 AI 候选
+        } catch (err) {
+          fastify.log.error({ err, pzrId }, '查询陪诊人员字典失败')
         }
       }
 
@@ -169,10 +191,10 @@ export function registerEscortFeedbackRoutes(
       const sourceOrderNo = order?.sourceOrderNo || remoteOrder?.sourceOrderNo || cleanOrderNo
       const huanyuOrderNo = currentHuanyuOrderNo || remoteOrder?.orderNo || ''
 
-      // 只显示当前陪诊人、服务日、当日批次的反馈，历史反馈不能阻止重新填写。
+      // 只显示当前陪诊人、服务日、当日批次的反馈。
       const normalizedServiceDate = normalizeReminderDate(serviceDate)
       const feedbacks = await prisma.$queryRawUnsafe<any[]>(`
-        SELECT id, ddbh, pzr_id, pzr_name, feedback_type, will_attend, screenshot_url, remark, created_at
+        SELECT id, ddbh, pzr_id, pzr_name, feedback_type, will_attend, screenshot_url, contacted_customer, remark, created_at
         FROM "fact_hy_pzfk"
         WHERE (ddbh = $1 OR ddbh = $2) AND feedback_type = $3
           AND pzr_id = $4 AND service_date = $5
@@ -189,6 +211,7 @@ export function registerEscortFeedbackRoutes(
             pzrName: feedbacks[0].pzr_name,
             willAttend: feedbacks[0].will_attend,
             screenshotUrl: feedbacks[0].screenshot_url,
+            contactedCustomer: feedbacks[0].contacted_customer,
             remark: feedbacks[0].remark,
             createdAt: feedbacks[0].created_at
           }
@@ -219,10 +242,14 @@ export function registerEscortFeedbackRoutes(
   fastify.post<{ Body: EscortFeedbackSubmitBody }>(
     '/api/v1/escort-feedback/submit',
     async (request: FastifyRequest<{ Body: EscortFeedbackSubmitBody }>, reply: FastifyReply) => {
-      const { orderNo, pzrDetailId, pzrId, pzrName, pzr, feedbackType, serviceDate, willAttend, screenshotUrl, remark } = request.body || ({} as EscortFeedbackSubmitBody)
+      const { orderNo, pzrDetailId, pzrId, pzrName, pzr, feedbackType, serviceDate, willAttend, screenshotUrl, contactedCustomer, remark } = request.body || ({} as EscortFeedbackSubmitBody)
 
       if (!orderNo || !['pre_day', 'same_day'].includes(feedbackType) || typeof willAttend !== 'boolean') {
         return reply.status(400).send({ error: '订单号、反馈批次和是否出工必须填写正确' })
+      }
+
+      if (contactedCustomer != null && typeof contactedCustomer !== 'boolean') {
+        return reply.status(400).send({ error: '是否联系客户必须选择是或否' })
       }
 
       if (willAttend === false && (!remark || !remark.trim())) {
@@ -275,11 +302,11 @@ export function registerEscortFeedbackRoutes(
 
       const result = await prisma.$queryRawUnsafe<any[]>(`
         INSERT INTO "fact_hy_pzfk" (
-          ddbh, pzr_id, pzr_detail_id, pzr_name, feedback_type, service_date, will_attend, screenshot_url, remark, created_at
+          ddbh, pzr_id, pzr_detail_id, pzr_name, feedback_type, service_date, will_attend, screenshot_url, contacted_customer, remark, created_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()
         ) RETURNING id, created_at;
-      `, currentOrder.huanyu_order_no, effectivePzrId, pzrDetailId, effectivePzrName, effectiveType, normalizedServiceDate, willAttend, screenshotUrl || null, remark ? remark.trim() : null)
+      `, currentOrder.huanyu_order_no, effectivePzrId, pzrDetailId, effectivePzrName, effectiveType, normalizedServiceDate, willAttend, screenshotUrl || null, effectiveType === 'pre_day' ? contactedCustomer ?? null : null, remark ? remark.trim() : null)
 
       await prisma.$executeRawUnsafe(`
         UPDATE order_reminders SET status = 'resolved', updated_at = NOW()
@@ -435,6 +462,50 @@ export function registerEscortFeedbackRoutes(
       gap: 12px;
       margin-top: 8px;
     }
+    .contact-option {
+      flex: 1;
+      position: relative;
+      cursor: pointer;
+    }
+    .contact-option input {
+      position: absolute;
+      opacity: 0;
+    }
+    .contact-option span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 64px;
+      border: 2px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 14px 10px;
+      background: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      color: #4b5563;
+      transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+    }
+    .contact-option svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .contact-option input:checked + span {
+      border-color: #0284c7;
+      background: #f0f9ff;
+      color: #0369a1;
+      font-weight: 600;
+    }
+    .contact-option input:focus-visible + span {
+      outline: 2px solid #0284c7;
+      outline-offset: 2px;
+    }
     .radio-card {
       flex: 1;
       border: 2px solid #e5e7eb;
@@ -479,45 +550,6 @@ export function registerEscortFeedbackRoutes(
     }
     .input-text:focus, textarea:focus {
       border-color: #0284c7;
-    }
-
-    .upload-box {
-      border: 2px dashed #cbd5e1;
-      border-radius: 8px;
-      padding: 16px;
-      text-align: center;
-      background: #f8fafc;
-      cursor: pointer;
-      position: relative;
-    }
-    .upload-box input[type="file"] {
-      position: absolute;
-      left: 0; top: 0; width: 100%; height: 100%;
-      opacity: 0;
-      cursor: pointer;
-    }
-    .preview-container {
-      margin-top: 10px;
-      position: relative;
-      display: inline-block;
-    }
-    .preview-img {
-      max-width: 100%;
-      max-height: 200px;
-      border-radius: 8px;
-      border: 1px solid #e2e8f0;
-      display: block;
-    }
-    .remove-btn {
-      position: absolute;
-      top: -8px; right: -8px;
-      background: #ef4444;
-      color: white;
-      border-radius: 50%;
-      width: 22px; height: 22px;
-      border: none;
-      font-size: 12px;
-      cursor: pointer;
     }
 
     .btn-submit {
@@ -621,19 +653,11 @@ export function registerEscortFeedbackRoutes(
         </div>
       </div>
 
-      <!-- 联系客户截图上传 -->
-      <div id="screenshotGroup" class="form-group">
-        <label class="form-label">上传联系客户截图 <span class="required" id="screenshotReqMark">*</span></label>
-        <p style="font-size: 12px; color: #6b7280; margin-bottom: 6px;">请上传您与客户微信/短信/通话沟通的确认截图</p>
-        <div class="upload-box">
-          <input type="file" id="fileInput" accept="image/*" onchange="handleFileSelect(event)">
-          <div id="uploadPrompt" style="color: #64748b; font-size: 13px;">
-            📷 点击选择图片或拍照上传
-          </div>
-          <div id="previewWrap" class="preview-container" style="display: none;">
-            <img id="previewImg" class="preview-img" src="" alt="截图预览">
-            <button type="button" class="remove-btn" onclick="removeImage(event)">✕</button>
-          </div>
+      <div id="contactGroup" class="form-group">
+        <label class="form-label">是否联系客户（选填）</label>
+        <div class="radio-group">
+          <label class="contact-option"><input type="radio" name="contactedCustomer" value="yes"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.7 2.7L16.5 9"></path></svg>已联系</span></label>
+          <label class="contact-option"><input type="radio" name="contactedCustomer" value="no"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12h8"></path></svg>未联系</span></label>
         </div>
       </div>
 
@@ -652,22 +676,25 @@ export function registerEscortFeedbackRoutes(
     const feedbackType = "${type}";
     const pzrDetailId = "${pzrDetailId}";
     let willAttend = true;
-    let uploadedScreenshotUrl = "";
     let orderInfo = null;
 
     async function init() {
       if (feedbackType === 'same_day') {
         document.getElementById('pageTitle').innerText = '当天防迟到出工确认';
         document.getElementById('pageSubtitle').innerText = '请确认您今日已出发/已就位，防范迟到风险';
-        document.getElementById('screenshotGroup').style.display = 'none';
+        document.getElementById('contactGroup').style.display = 'none';
       } else {
         document.getElementById('pageTitle').innerText = '前一天出工确认';
-        document.getElementById('pageSubtitle').innerText = '请提前确认明日出工安排并上传联系客户凭证';
+        document.getElementById('pageSubtitle').innerText = '请提前确认明日出工安排';
       }
 
       try {
         const res = await fetch('/api/v1/escort-feedback/info?orderNo=' + encodeURIComponent(orderNo) + '&type=' + feedbackType + '&pzrDetailId=' + encodeURIComponent(pzrDetailId));
         const json = await res.json();
+        if (!res.ok || !json.data) {
+          document.getElementById('loading').innerText = json.error || '加载订单信息失败，请稍后重试';
+          return;
+        }
         document.getElementById('loading').style.display = 'none';
         document.getElementById('content').style.display = 'block';
 
@@ -702,9 +729,9 @@ export function registerEscortFeedbackRoutes(
           document.getElementById('dispOrderNo').innerText = orderInfo.orderNo || '-';
           document.getElementById('dispHuanyuOrderNo').innerText = orderInfo.huanyuOrderNo || '-';
           document.getElementById('dispCustomer').innerText = orderInfo.customerName || '-';
-          document.getElementById('dispHospital').innerText = orderInfo.hospital + (orderInfo.dept ? ' · ' + orderInfo.dept : '');
+          document.getElementById('dispHospital').innerText = (orderInfo.hospital || '-') + (orderInfo.dept ? ' · ' + orderInfo.dept : '');
           document.getElementById('dispServiceDate').innerText = orderInfo.serviceDate || '以约定时间为准';
-          document.getElementById('dispPzr').innerText = orderInfo.pzr || '未指定';
+          document.getElementById('dispPzr').innerText = orderInfo.pzr || '-';
 
           if (orderInfo.existingFeedback) {
             const fb = orderInfo.existingFeedback;
@@ -735,57 +762,12 @@ export function registerEscortFeedbackRoutes(
       }
     }
 
-    function handleFileSelect(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const base64 = e.target.result;
-        document.getElementById('previewImg').src = base64;
-        document.getElementById('previewWrap').style.display = 'inline-block';
-        document.getElementById('uploadPrompt').style.display = 'none';
-
-        try {
-          const upRes = await fetch('/api/v1/escort-feedback/upload', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ image: base64, fileName: file.name })
-          });
-          const upJson = await upRes.json();
-          if (upJson.data && upJson.data.url) {
-            uploadedScreenshotUrl = upJson.data.url;
-          } else {
-            uploadedScreenshotUrl = base64;
-          }
-        } catch {
-          uploadedScreenshotUrl = base64;
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-
-    function removeImage(event) {
-      event.stopPropagation();
-      event.preventDefault();
-      document.getElementById('fileInput').value = '';
-      document.getElementById('previewWrap').style.display = 'none';
-      document.getElementById('uploadPrompt').style.display = 'block';
-      uploadedScreenshotUrl = '';
-    }
-
     async function submitFeedback() {
       const remark = document.getElementById('remarkInput').value.trim();
 
       if (!willAttend && !remark) {
         alert('请填写无法出工的具体原因！');
         return;
-      }
-
-      if (feedbackType === 'pre_day' && willAttend && !uploadedScreenshotUrl) {
-        if (!confirm('尚未上传联系客户截图，确定直接提交吗？（建议上传沟通截图以便留存凭据）')) {
-          return;
-        }
       }
 
       const btn = document.getElementById('submitBtn');
@@ -797,7 +779,7 @@ export function registerEscortFeedbackRoutes(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            orderNo: orderNo || orderInfo?.huanyuOrderNo || orderInfo?.orderNo,
+            orderNo: orderInfo?.huanyuOrderNo || orderInfo?.orderNo || orderNo,
             huanyuOrderNo: orderInfo?.huanyuOrderNo,
             pzrDetailId: orderInfo?.pzrDetailId,
             pzrId: orderInfo?.pzrId,
@@ -806,7 +788,7 @@ export function registerEscortFeedbackRoutes(
             feedbackType: feedbackType,
             serviceDate: orderInfo?.serviceDate,
             willAttend: willAttend,
-            screenshotUrl: uploadedScreenshotUrl,
+            contactedCustomer: feedbackType === 'pre_day' ? (document.querySelector('input[name=contactedCustomer]:checked')?.value === 'yes' ? true : document.querySelector('input[name=contactedCustomer]:checked')?.value === 'no' ? false : null) : null,
             remark: remark
           })
         });

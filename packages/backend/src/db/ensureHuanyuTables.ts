@@ -291,10 +291,12 @@ const CREATE_STATEMENTS = [
       "feedback_type" VARCHAR(50) NOT NULL,
       "will_attend" BOOLEAN NOT NULL DEFAULT TRUE,
       "screenshot_url" TEXT,
+      "contacted_customer" BOOLEAN,
       "remark" VARCHAR(500),
       "created_at" TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
     );
   `,
+  `ALTER TABLE "fact_hy_pzfk" ADD COLUMN IF NOT EXISTS "contacted_customer" BOOLEAN;`,
   `ALTER TABLE "fact_hy_pzfk" ADD COLUMN IF NOT EXISTS "service_date" VARCHAR(20);`,
   `ALTER TABLE "fact_hy_pzfk" ADD COLUMN IF NOT EXISTS "pzr_detail_id" VARCHAR(100);`,
   `CREATE INDEX IF NOT EXISTS "idx_fact_hy_pzfk_current" ON "fact_hy_pzfk" ("ddbh", "feedback_type", "service_date", "pzr_id", "created_at" DESC);`,
@@ -355,6 +357,8 @@ const CREATE_STATEMENTS = [
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD CONSTRAINT "fact_hy_pz_sms_send_claims_pkey" PRIMARY KEY ("order_no", "huanyu_order_no", "batch_type", "send_ymd", "pzr_detail_id");`,
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "status" VARCHAR(20) NOT NULL DEFAULT 'sending';`,
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "pzr_id" VARCHAR(100);`,
+  `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "link_code" VARCHAR(20);`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "idx_fact_hy_pz_sms_send_claims_link_code" ON "fact_hy_pz_sms_send_claims" ("link_code") WHERE "link_code" IS NOT NULL;`,
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "service_date" VARCHAR(20);`,
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "completed_at" TIMESTAMP WITHOUT TIME ZONE;`,
   `ALTER TABLE "fact_hy_pz_sms_send_claims" ADD COLUMN IF NOT EXISTS "error_message" TEXT;`,

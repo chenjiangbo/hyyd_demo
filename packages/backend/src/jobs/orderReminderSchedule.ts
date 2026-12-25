@@ -12,6 +12,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { formatYmd, parseYmdToShanghaiDate, subtractWorkdays } from '../lib/chineseWorkdays.js'
 import { sendAliyunSms, getSmsConfig, isSmsTemplateEnabled } from '../services/aliyunSmsService.js'
+import { createEscortFeedbackLink } from '../services/escortFeedbackLinks.js'
 import { findRemoteReminderOrder, listRemoteEscortReminderDetails, readEscortReminderDisplay } from '../db/remoteDictionary.js'
 import { normalizeReminderDate, shouldAdvancePeriodicReminder } from './orderReminderRules.js'
 import { parseShanghaiDateTime } from '../time/shanghaiTime.js'
@@ -940,10 +941,16 @@ async function dispatchManagerEscortException(prisma: PrismaClient, params: Mana
 
   const remoteOrder = await findRemoteReminderOrder(params.orderNo, params.huanyuOrderNo || undefined)
   const phone = String(remoteOrder?.managerPhone || '').replace(/\D/g, '')
-  const customerName = remoteOrder?.customerName || '未填写'
-  const hospitalName = remoteOrder?.hospitalName || '未填写'
-  const escortContact = (await resolveEscortPhone(remoteOrder?.orderNo || '', params.pzr) || '').replace(/\D/g, '')
-  const logParams = JSON.stringify({ orderNo: params.orderNo, huanyuOrderNo: params.huanyuOrderNo || '', customerName, hospitalName, pzrDetailId: detailId, alertType: params.alertType, managerName: remoteOrder?.managerName || '', escortContact })
+  const display = remoteOrder && params.pzrDetailId
+    ? await readEscortReminderDisplay(remoteOrder.orderNo, params.pzrDetailId)
+    : null
+  const customerName = display?.customer || remoteOrder?.customerName || '未填写'
+  const hospitalValue = remoteOrder?.hospitalName || ''
+  const hospitalName = display?.hospital || hospitalValue || '未填写'
+  const escortValue = String(params.pzr || '').trim()
+  const escortName = display?.escort || escortValue || '未填写'
+  const escortContact = (display?.phone || await resolveEscortPhone(remoteOrder?.orderNo || '', params.pzr) || '').replace(/\D/g, '')
+  const logParams = JSON.stringify({ orderNo: params.orderNo, huanyuOrderNo: params.huanyuOrderNo || '', customerName, hospitalName, escortName, pzrDetailId: detailId, alertType: params.alertType, managerName: remoteOrder?.managerName || '', escortContact })
   const baseValues = [params.orderNo, params.batchType, phone || null, params.pzr || null, params.serviceDate, templateCode, config.signName || '寰宇医道', logParams, params.sendYmd]
 
   if (!/^1\d{10}$/.test(phone)) {
@@ -967,7 +974,7 @@ async function dispatchManagerEscortException(prisma: PrismaClient, params: Mana
       customerName,
       hospitalName,
       serviceDate: params.serviceDate,
-      escortName: params.pzr || '未填写',
+      escortName,
       escortContact: escortContact || '未填写',
       alertType: params.alertType
     }
@@ -1101,11 +1108,15 @@ async function sendPreDayEscortSms(prisma: PrismaClient, logger?: LoggerLike, al
     const cleanPhone = (phone || '').replace(/\D/g, '')
 
     if (cleanPhone && cleanPhone.length === 11) {
+      const linkCode = await createEscortFeedbackLink(prisma, {
+        sourceOrderNo: row.source_order_no, huanyuOrderNo: row.huanyu_order_no, sendYmd: ymd, pzrDetailId: row.pzr_detail_id,
+        pzrId: row.pzr, feedbackType: 'pre_day', serviceDate: tomorrowYmd
+      })
       const result = await sendAliyunSms({
         phoneNumbers: cleanPhone,
         signName,
         templateCode,
-        templateParam: { orderNo: row.huanyu_order_no }
+        templateParam: { orderNo: linkCode }
       }, smsConfig)
 
       if (result.success) {
@@ -1264,11 +1275,15 @@ async function sendSameDayEscortSms(prisma: PrismaClient, logger?: LoggerLike, a
     const cleanPhone = (phone || '').replace(/\D/g, '')
 
     if (cleanPhone && cleanPhone.length === 11) {
+      const linkCode = await createEscortFeedbackLink(prisma, {
+        sourceOrderNo: row.source_order_no, huanyuOrderNo: row.huanyu_order_no, sendYmd: ymd, pzrDetailId: row.pzr_detail_id,
+        pzrId: row.pzr, feedbackType: 'same_day', serviceDate: ymd
+      })
       const result = await sendAliyunSms({
         phoneNumbers: cleanPhone,
         signName,
         templateCode,
-        templateParam: { orderNo: row.huanyu_order_no }
+        templateParam: { orderNo: linkCode }
       }, smsConfig)
 
       if (result.success) {
