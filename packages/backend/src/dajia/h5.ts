@@ -15,6 +15,7 @@ import {
 export const H5_ORIGIN_KEY = 'dajia_pension_h5_origin'
 
 const APPLICATION_NO_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const mobilePhonePattern = /^[0-9]{11}$/
 
 function generateApplicationNo() {
   const date = shanghaiString(new Date()).slice(0, 10).replaceAll('-', '')
@@ -240,6 +241,10 @@ export async function submitForm(
       application: duplicate,
       packageCode: right.packageCode,
       serviceName: serviceFor(right.packageCode, duplicate.serviceCode)?.name ?? duplicate.serviceCode
+    }
+    if (!mobilePhonePattern.test(data.phone)) throw new DajiaError('400', 'INVALID_APPLICATION:phone')
+    if (data.secondContactPhone && !mobilePhonePattern.test(data.secondContactPhone)) {
+      throw new DajiaError('400', 'INVALID_APPLICATION:secondContactPhone')
     }
     const preferredTimeMin = data.preferredTime && preferredTimeMinFor(session.serviceCode)
     if (data.preferredTime && preferredTimeMin &&

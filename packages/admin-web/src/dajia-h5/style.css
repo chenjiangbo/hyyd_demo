@@ -91,6 +91,12 @@ form {
   font-weight: 400;
 }
 
+.form-field > .phone-limit-note {
+  text-align: left;
+  white-space: normal;
+  color: #a12a25;
+}
+
 @media (min-width: 480px) {
   .form-field { padding-right: 10px; }
 }

@@ -26,6 +26,8 @@ const ABI_FIELD_LABELS: Record<string, string> = {
 }
 const browserMessage = (error: DajiaError) => {
   if (error.reason === 'DISEASE_DESCRIPTION_REQUIRED') return '请填写疾病描述'
+  if (error.reason === 'INVALID_APPLICATION:phone') return '就诊人联系方式请输入 11 位手机号'
+  if (error.reason === 'INVALID_APPLICATION:secondContactPhone') return '第二联系人联系方式请输入 11 位手机号'
   if (error.reason === 'INVALID_APPLICATION:preferredTime') return '意向时间格式不正确，请重新选择'
   if (error.reason === 'APPLICATION_PATIENT_NAME_REQUIRED') return '请填写就诊人姓名'
   if (error.reason === 'APPLICATION_ID_CARD_REQUIRED') return '权益报备缺少就诊人证件信息，请联系大家养老'

@@ -165,6 +165,13 @@ function ApplicationPage() {
   const [draft, setDraft] = useState<FormValues>({})
   const [submitting, setSubmitting] = useState(false)
   const [cities, setCities] = useState<VisitCity[] | null>(null)
+  const [phoneLimitHint, setPhoneLimitHint] = useState<{ key: 'phone' | 'familyPhone' } | null>(null)
+
+  useEffect(() => {
+    if (!phoneLimitHint) return
+    const timer = window.setTimeout(() => setPhoneLimitHint(null), 2000)
+    return () => window.clearTimeout(timer)
+  }, [phoneLimitHint])
 
   useEffect(() => {
     let cancelled = false
@@ -240,12 +247,21 @@ function ApplicationPage() {
   }
 
   function renderField([key, label]: Field) {
+    const isPhone = key === 'phone' || key === 'familyPhone'
     const control = {
       name: key,
       value: draft[key] ?? session?.[key] ?? '',
       disabled: submitting || Boolean(session?.orderPending),
       onChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
-        const value = event.target.value
+        let value = event.target.value
+        if (isPhone) {
+          value = value.replace(/[^0-9]/g, '')
+          if (value.length > 11) {
+            setPhoneLimitHint({ key })
+            return
+          }
+          setPhoneLimitHint(current => current?.key === key ? null : current)
+        }
         setDraft(current => ({ ...current, [key]: value }))
       }
     }
@@ -284,7 +300,7 @@ function ApplicationPage() {
     const isSecondContact = key === 'familyName' || key === 'familyPhone'
     return (
       <label className="form-field" key={key}>
-        <span className={isSecondContact ? 'form-field-label-wrap' : undefined}>
+        <span id={isPhone ? `${key}-label` : undefined} className={isSecondContact ? 'form-field-label-wrap' : undefined}>
           {label}{required && <span className="required-mark" aria-hidden="true">*</span>}
         </span>
         {readOnly ? (
@@ -292,13 +308,20 @@ function ApplicationPage() {
         ) : key === 'diseaseDescription' || key === 'requestRemark' ? (
           <textarea {...control} rows={3} required={required} />
         ) : (
-          <input {...control} type="text" required={required}
+          <input {...control} type={isPhone ? 'tel' : 'text'} required={required}
             maxLength={key === 'name' || key === 'familyName' ? 50 :
-              key === 'phone' || key === 'familyPhone' ? 18 :
               key === 'preferredHospital' || key === 'preferredDepartment' ? 255 : undefined}
             autoComplete={key === 'name' ? 'name' : key === 'phone' ? 'tel' : undefined}
-            inputMode={key === 'phone' || key === 'familyPhone' ? 'tel' : undefined}
-            pattern={key === 'phone' ? '\\+?[0-9]{7,20}' : undefined} />
+            inputMode={isPhone ? 'numeric' : undefined}
+            pattern={isPhone ? '[0-9]{11}' : undefined}
+            aria-labelledby={isPhone ? `${key}-label` : undefined}
+            aria-describedby={phoneLimitHint?.key === key ? `${key}-note` : undefined}
+            title={isPhone ? '请输入 11 位手机号' : undefined} />
+        )}
+        {phoneLimitHint?.key === key && (
+          <span className="field-note phone-limit-note" id={`${key}-note`} role="status">
+            手机号最多输入 11 位
+          </span>
         )}
       </label>
     )
