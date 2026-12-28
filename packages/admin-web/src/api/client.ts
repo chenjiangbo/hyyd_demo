@@ -460,6 +460,12 @@ export const adminApi = {
   saveCallUploadReminderEmployees(employeeIds: number[]) {
     return request<{ selectedIds: number[] }>('/api/v1/admin/call-upload-reminder-employees', { method: 'PUT', body: JSON.stringify({ employeeIds }) })
   },
+  dajiaReminderEmployees() {
+    return request<{ employees: Array<{ id: number; name: string }>; selectedIds: number[] }>('/api/v1/admin/dajia-reminder-employees')
+  },
+  saveDajiaReminderEmployees(employeeIds: number[]) {
+    return request<{ selectedIds: number[] }>('/api/v1/admin/dajia-reminder-employees', { method: 'PUT', body: JSON.stringify({ employeeIds }) })
+  },
 
   // ───── 仪表盘 ─────
   dashboardSummary() {

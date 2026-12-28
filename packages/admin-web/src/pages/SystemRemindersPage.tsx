@@ -4,6 +4,10 @@ import type { SystemReminderConfig, SystemReminderRule } from '../api/types'
 import { Card, ErrorBlock, LoadingBlock, PageHeader } from '../components/ui'
 
 const CATEGORY_STYLES: Record<string, { badge: string; border: string }> = {
+  大家养老: {
+    badge: 'bg-slate-50 text-slate-800 border-slate-300',
+    border: 'border-slate-200'
+  },
   日常提醒: {
     badge: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     border: 'border-emerald-200'
@@ -22,22 +26,94 @@ const CATEGORY_STYLES: Record<string, { badge: string; border: string }> = {
   }
 }
 
+function ReminderEmployeePicker({ label, load, save }: {
+  label: string
+  load: () => Promise<{ employees: Array<{ id: number; name: string }>; selectedIds: number[] }>
+  save: (ids: number[]) => Promise<{ selectedIds: number[] }>
+}) {
+  const [employees, setEmployees] = useState<Array<{ id: number; name: string }> | null>(null)
+  const [selected, setSelected] = useState<number[]>([])
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    void load().then(result => {
+      if (!active) return
+      setEmployees(result.employees)
+      setSelected(result.selectedIds.filter(id => result.employees.some(employee => employee.id === id)))
+    }).catch(reason => {
+      if (active) setMessage(reason instanceof Error ? reason.message : String(reason))
+    })
+    return () => { active = false }
+  }, [load, loadAttempt])
+
+  async function saveSelection() {
+    setSaving(true)
+    setMessage('')
+    try {
+      const result = await save(selected)
+      setSelected(result.selectedIds)
+      setMessage('保存成功')
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-line bg-white p-3">
+      <div className="mb-2 text-sm font-semibold text-slate-900">{label}</div>
+      <select aria-label={label} value="" disabled={!employees || saving} onChange={event => {
+        const id = Number(event.target.value)
+        if (!id) return
+        setMessage('')
+        setSelected(ids => [...ids, id])
+      }} className="w-full rounded-md border border-line bg-white px-3 py-2 text-xs text-slate-700">
+        <option value="">{employees ? '选择员工' : '员工列表未加载'}</option>
+        {employees?.filter(employee => !selected.includes(employee.id)).map(employee => (
+          <option key={employee.id} value={employee.id}>{employee.name}</option>
+        ))}
+      </select>
+      {selected.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {employees?.filter(employee => selected.includes(employee.id)).map(employee => (
+            <span key={employee.id} className="inline-flex items-center gap-2 rounded border border-line px-2 py-1 text-xs text-slate-700">
+              {employee.name}
+              <button type="button" aria-label={`移除${employee.name}`} disabled={saving} onClick={() => {
+                setMessage('')
+                setSelected(ids => ids.filter(id => id !== employee.id))
+              }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        {!employees && message ? (
+          <button type="button" onClick={() => {
+            setMessage('')
+            setLoadAttempt(attempt => attempt + 1)
+          }} className="rounded border border-line px-3 py-1.5 text-xs font-semibold">重新加载</button>
+        ) : (
+          <button type="button" disabled={!employees || saving} onClick={() => void saveSelection()} className="rounded bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">保存</button>
+        )}
+        {message && <span className="text-xs text-slate-600" role="status">{message}</span>}
+      </div>
+    </div>
+  )
+}
+
 export default function SystemRemindersPage(): React.JSX.Element {
   const [config, setConfig] = useState<SystemReminderConfig | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<string>('全部')
-  const [employees, setEmployees] = useState<Array<{ id: number; name: string }>>([])
-  const [reminderEmployeeIds, setReminderEmployeeIds] = useState<number[]>([])
-  const [savingEmployees, setSavingEmployees] = useState(false)
-  const [employeeMessage, setEmployeeMessage] = useState('')
 
   async function load(): Promise<void> {
     setError(null)
     try {
-      const [rules, recipients] = await Promise.all([adminApi.systemReminderConfig(), adminApi.callUploadReminderEmployees()])
-      setConfig(rules)
-      setEmployees(recipients.employees)
-      setReminderEmployeeIds(recipients.selectedIds.filter(id => recipients.employees.some(employee => employee.id === id)))
+      setConfig(await adminApi.systemReminderConfig())
     } catch (reason) {
       setError(reason instanceof Error ? reason : new Error(String(reason)))
     }
@@ -46,20 +122,6 @@ export default function SystemRemindersPage(): React.JSX.Element {
   useEffect(() => {
     void load()
   }, [])
-
-  async function saveReminderEmployees(): Promise<void> {
-    setSavingEmployees(true)
-    setEmployeeMessage('')
-    try {
-      const result = await adminApi.saveCallUploadReminderEmployees(reminderEmployeeIds)
-      setReminderEmployeeIds(result.selectedIds)
-      setEmployeeMessage('保存成功')
-    } catch (reason) {
-      setEmployeeMessage(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setSavingEmployees(false)
-    }
-  }
 
   const categories = useMemo(() => {
     if (!config) return ['全部']
@@ -96,11 +158,11 @@ export default function SystemRemindersPage(): React.JSX.Element {
                   自动提醒机制与触发时点总览
                 </h2>
                 <p className="text-sm text-slate-500 mt-0.5">
-                  覆盖日常录音上传、约住院周期跟进、陪诊 7 类提醒及住院护工 2 类提醒；手工备忘不计入下方 11 类自动提醒
+                  覆盖大家养老、日常录音上传、约住院周期跟进、陪诊及住院护工自动提醒
                 </p>
               </div>
               <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 border border-slate-200">
-                共 4 大业务类别 · 11 类自动提醒
+                共 {categories.length - 1} 大业务类别 · {config.rules.length} 类自动提醒
               </span>
             </div>
 
@@ -108,8 +170,15 @@ export default function SystemRemindersPage(): React.JSX.Element {
               时区：{config.schedule.timeZone}；{config.schedule.scanInterval}；{config.schedule.clientPollInterval || '客户端按需查询到期提醒'}。
             </div>
 
-            {/* 4 大板块 2x2 全览网格 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4.5">
+              <section className="rounded-xl border border-slate-200 bg-slate-50 p-4.5 md:col-span-2">
+                <h3 className="mb-2 text-base font-bold text-slate-950">大家养老订单提醒</h3>
+                <ul className="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                  <li>建单成功后，向下方配置的员工弹窗提醒，并显示 ABI 订单号。</li>
+                  <li>回传失败或结果待确认时，提醒 ABI 客户经理。未分配或无法匹配客户经理时，提醒下方配置的员工。弹窗显示 ABI 订单号、回传状态、原因和处理方式。</li>
+                </ul>
+                <ReminderEmployeePicker label="大家养老提醒接收人员" load={adminApi.dajiaReminderEmployees} save={adminApi.saveDajiaReminderEmployees} />
+              </section>
               {/* 板块 1: 日常提醒 */}
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4.5 shadow-2xs flex flex-col justify-between">
                 <div>
@@ -125,39 +194,7 @@ export default function SystemRemindersPage(): React.JSX.Element {
                     </span>
                   </div>
                   <div className="space-y-2.5 text-sm">
-                    <div className="rounded-lg bg-white/90 border border-emerald-200/80 p-3">
-                      <div className="font-bold text-slate-900 mb-2">接收提醒的员工</div>
-                      <select aria-label="选择接收提醒的员工" value="" onChange={event => {
-                        const employeeId = Number(event.target.value)
-                        if (!employeeId) return
-                        setEmployeeMessage('')
-                        setReminderEmployeeIds(ids => ids.includes(employeeId) ? ids : [...ids, employeeId])
-                      }} className="w-full rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs text-slate-700 focus:border-emerald-500 focus:outline-none">
-                        <option value="">选择员工</option>
-                        {employees.filter(employee => !reminderEmployeeIds.includes(employee.id)).map(employee => (
-                          <option key={employee.id} value={employee.id}>{employee.name}</option>
-                        ))}
-                      </select>
-                      {reminderEmployeeIds.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {reminderEmployeeIds.map(id => {
-                            const employee = employees.find(item => item.id === id)
-                            if (!employee) return null
-                            return <span key={id} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs text-emerald-900">
-                              <span className="break-all">{employee.name}</span>
-                              <button type="button" aria-label={`移除${employee.name}`} onClick={() => {
-                                setEmployeeMessage('')
-                                setReminderEmployeeIds(ids => ids.filter(item => item !== id))
-                              }} className="shrink-0 text-emerald-700 hover:text-emerald-950">×</button>
-                            </span>
-                          })}
-                        </div>
-                      )}
-                      <div className="flex items-center gap-3 mt-3">
-                        <button type="button" disabled={savingEmployees} onClick={() => void saveReminderEmployees()} className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">保存</button>
-                        {employeeMessage && <span className="text-xs text-slate-600" role="status">{employeeMessage}</span>}
-                      </div>
-                    </div>
+                    <ReminderEmployeePicker label="录音上传提醒接收人员" load={adminApi.callUploadReminderEmployees} save={adminApi.saveCallUploadReminderEmployees} />
                     <div className="rounded-lg bg-white/90 border border-emerald-200/80 p-3 shadow-2xs">
                       <div className="flex items-center gap-2 font-bold text-slate-900 mb-1">
                         <span className="px-2 py-0.5 text-xs font-bold bg-emerald-100 text-emerald-800 rounded">

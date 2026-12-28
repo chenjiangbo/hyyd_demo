@@ -240,6 +240,7 @@ export default function DesktopReminderWindowView(): React.JSX.Element {
   }
 
   const currentTag = currentReminder.type === 'manual' ? '手工备忘' : '系统提醒'
+  const isDajiaReminder = (currentReminder.extra_data ?? currentReminder.extraData)?.reminderType === 'dajia_pension'
   const isUrgent = currentTag === '系统提醒'
   const timeStr = currentReminder.remind_time || currentReminder.remindTime
   const currentFormattedTime = timeStr
@@ -259,7 +260,10 @@ export default function DesktopReminderWindowView(): React.JSX.Element {
 
     return (
       <div className="space-y-1.5 text-[13px] leading-relaxed text-text-main font-normal">
-        {[{ label: 'B端订单号', value: currentReminder.order_no || currentReminder.orderNo }, { label: '寰宇订单号', value: currentReminder.huanyu_order_no || currentReminder.huanyuOrderNo }].filter((item) => item.value && item.value !== 'SYSTEM' && item.value !== 'ALL').map((item) => (
+        {[
+          { label: isDajiaReminder ? '申请编号' : 'B端订单号', value: currentReminder.order_no || currentReminder.orderNo },
+          { label: '寰宇订单号', value: isDajiaReminder ? null : currentReminder.huanyu_order_no || currentReminder.huanyuOrderNo }
+        ].filter((item) => item.value && item.value !== 'SYSTEM' && item.value !== 'ALL').map((item) => (
           <div key={item.label} className="flex items-center text-[13px]">
             <span className="w-[72px] shrink-0 whitespace-nowrap text-text-muted">{item.label}：</span>
             <span className="flex-1 font-mono break-all text-text-main">{item.value}</span>

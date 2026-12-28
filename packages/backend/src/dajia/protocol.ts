@@ -201,21 +201,43 @@ export function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, data: unkn
   return result.data
 }
 
-const registration = { code: REGISTRATION_SERVICE_CODE, name: '预约挂号' }
-const symptom = { code: SYMPTOM_SERVICE_CODE, name: '对症预约' }
-const examination = { code: EXAMINATION_SERVICE_CODE, name: '检查加急' }
-const products: Record<string, ReadonlyArray<{ code: string; name: string; quota: number }>> = {
-  QYCP001001: [{ code: SEVERE_ILLNESS_SERVICE_CODE, name: '重疾绿通', quota: 1 }],
+const registration = { code: REGISTRATION_SERVICE_CODE, name: '预约挂号', contractItemName: '普通门诊绿通 （不指定医生）' }
+const symptom = { code: SYMPTOM_SERVICE_CODE, name: '对症预约', contractItemName: '普通门诊绿通 （指定医生）' }
+const examination = { code: EXAMINATION_SERVICE_CODE, name: '检查加急', contractItemName: '检查加急' }
+const products: Record<string, ReadonlyArray<{ code: string; name: string; quota: number; contractItemName: string }>> = {
+  QYCP001001: [{ code: SEVERE_ILLNESS_SERVICE_CODE, name: '重疾绿通', quota: 1, contractItemName: '重疾绿通服务包' }],
   QYCP001002: [{ ...symptom, quota: 1 }],
   QYCP001003: [{ ...registration, quota: 1 }],
   QYCP001004: [{ ...registration, quota: 2 }],
   QYCP001005: [{ ...registration, quota: 3 }],
-  QYCP001006: [{ code: ESCORT_SERVICE_CODE, name: '陪诊服务', quota: 1 }],
+  QYCP001006: [{ code: ESCORT_SERVICE_CODE, name: '陪诊服务', quota: 1, contractItemName: '陪诊服务' }],
   QYCP001007: [{ ...examination, quota: 1 }],
-  QYCP002001: [{ ...symptom, quota: 1 }, { ...examination, quota: 1 }, { code: CONSULTATION_SERVICE_CODE, name: '远程会诊', quota: 1 }]
+  QYCP002001: [
+    { ...symptom, quota: 1 },
+    { ...examination, quota: 1 },
+    { code: CONSULTATION_SERVICE_CODE, name: '远程会诊', quota: 1, contractItemName: '远程会诊' }
+  ]
 }
 
 export const knownProduct = (code: string) => Object.hasOwn(products, code)
+export function packageNameFor(packageCode: string): string | undefined {
+  if (packageCode === 'QYCP002001') return '畅医无忧服务包'
+  const services = knownProduct(packageCode) ? products[packageCode] : undefined
+  if (services?.length === 1) {
+    const [service] = services
+    return `${service.name}-${service.quota} 次/年`
+  }
+}
+
+export function reportProductFieldsFor(packageCode: string) {
+  const packageName = packageNameFor(packageCode)
+  if (!packageName) return
+  return {
+    packageName,
+    contractCalculationItems: products[packageCode].map(service => service.contractItemName).join(',')
+  }
+}
+
 export const serviceFor = (packageCode: string, serviceCode: string) =>
   (knownProduct(packageCode) ? products[packageCode] : undefined)?.find(service => service.code === serviceCode)
 

@@ -4,19 +4,22 @@ import { findHuanyuChannelById, listHuanyuChannelProducts } from '../db/remoteDi
 import { createHuanyuOrderOnMysql, getHuanyuWriterPool } from '../huanyuMysqlPush.js'
 import { DAJIA_CHANNEL_BUSINESS_KEY, findHuanyuChannelMapping } from '../taikangHuanyuChannelMapping.js'
 import { errorCode, type DajiaAudit } from './audit.js'
-import { DajiaError, shanghaiString, type FormInput } from './protocol.js'
+import { DajiaError, packageNameFor, serviceFor, shanghaiString, type FormInput } from './protocol.js'
 
 const ABI_TIMEOUT = 5000
+const CONTRACT_PRODUCT_CHANNEL = '0074'
 
-function orderRemark(serviceName: string, serviceCode: string, details: {
+function orderRemark(serviceName: string, serviceCode: string, packageCode: string, details: {
   diseaseDescription?: string | null
   preferredTime?: Date | null
   examinationItem?: string | null
   requestRemark?: string | null
 }) {
   const description = details.diseaseDescription
+  const packageName = packageNameFor(packageCode)
   return [
     `申请服务：${serviceName}（${serviceCode}）`,
+    `权益产品：${packageName ? `${packageName}（${packageCode}）` : packageCode}`,
     details.preferredTime && '意向时间：' + shanghaiString(details.preferredTime).slice(0, 19),
     details.examinationItem && '检查项目：' + details.examinationItem,
     details.requestRemark && '需求备注：' + details.requestRemark,
@@ -24,12 +27,14 @@ function orderRemark(serviceName: string, serviceCode: string, details: {
   ].filter(Boolean).join('\n')
 }
 
-export function validateAbiFields(data: FormInput & { name: string }, idCardNo: string, serviceName: string, serviceCode: string) {
+export function validateAbiFields(
+  data: FormInput & { name: string }, idCardNo: string, serviceName: string, serviceCode: string, packageCode: string
+) {
   const fields = [
     ['name', data.name, 50], ['phone', data.phone, 18], ['idCardNo', idCardNo, 50],
     ['secondContactName', data.secondContactName, 50], ['secondContactPhone', data.secondContactPhone, 18],
     ['preferredHospital', data.preferredHospital, 255], ['preferredDepartment', data.preferredDepartment, 255],
-    ['requestDetails', orderRemark(serviceName, serviceCode, data), 2000]
+    ['requestDetails', orderRemark(serviceName, serviceCode, packageCode, data), 2000]
   ] as const
   const tooLong = fields.find(([, value, limit]) => value && [...value].length > limit)
   if (tooLong) throw new DajiaError('400', 'ABI_FIELD_TOO_LONG:' + tooLong[0])
@@ -44,7 +49,7 @@ const defaultDependencies = {
 
 export function createDajiaAbiOrderWriter(dependencies = defaultDependencies) {
   return async (
-    prisma: PrismaClient, application: DajiaApplication & { abiOrderNo: string }, serviceName: string, audit: DajiaAudit
+    prisma: PrismaClient, application: DajiaApplication & { abiOrderNo: string; packageCode: string }, serviceName: string, audit: DajiaAudit
   ): Promise<void> => {
     const sourceNo = application.applicationNo
     const orderNo = application.abiOrderNo
@@ -98,8 +103,10 @@ export function createDajiaAbiOrderWriter(dependencies = defaultDependencies) {
         return channel
       })
       const product = await step('abi_resolve_product', async () => {
-        const products = await dependencies.listProducts(channel.id, serviceName, undefined, 'all')
-        const matches = products.filter(product => product.name.trim() === serviceName)
+        const service = serviceFor(application.packageCode, application.serviceCode)
+        const productName = channel.id === CONTRACT_PRODUCT_CHANNEL && service ? service.contractItemName : serviceName
+        const products = await dependencies.listProducts(channel.id, productName, undefined, 'all')
+        const matches = products.filter(product => product.name.trim() === productName)
         audit.requestData.abiProductMatchCount = matches.length
         return matches.length === 1 ? matches[0] : null
       })
@@ -119,7 +126,7 @@ export function createDajiaAbiOrderWriter(dependencies = defaultDependencies) {
         JZR_JSMC: application.secondContactName,
         JZR_JSLXFS: application.secondContactPhone,
         JZR_JB: application.diseaseDescription ? [...application.diseaseDescription].slice(0, 100).join('') : null,
-        JZR_BZ: orderRemark(serviceName, application.serviceCode, application),
+        JZR_BZ: orderRemark(serviceName, application.serviceCode, application.packageCode, application),
         expectedProvince: application.visitProvinceName,
         expectedCity: application.visitCityName,
         expectedHospital: application.preferredHospital,

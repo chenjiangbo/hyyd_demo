@@ -1,5 +1,6 @@
 import { registerDajiaAdminRoutes } from '../dajia/routes.js'
 import { DAJIA_CHANNEL_BUSINESS_KEY } from '../taikangHuanyuChannelMapping.js'
+import { getDajiaReminderEmployees, saveDajiaReminderEmployees } from '../dajia/reminders.js'
 import { triggerOrderAiAnalysis } from '../jobs/orderAiSchedule.js'
 /**
  * 管理后台（admin-web）专用 REST + WS 路由。
@@ -801,23 +802,29 @@ export function registerAdminRoutes(
       }
     })
 
-    fastify.get('/api/v1/admin/call-upload-reminder-employees', async (_request, reply) => {
-      const [employees, selectedIds] = await Promise.all([
-        prisma.employee.findMany({ where: { enabled: 1 }, select: { id: true, name: true }, orderBy: { id: 'asc' } }),
-        getCallUploadReminderEmployees(prisma)
-      ])
-      return reply.send({ data: { employees, selectedIds } })
-    })
-
-    fastify.put('/api/v1/admin/call-upload-reminder-employees', async (request, reply) => {
-      try {
-        const body = request.body as { employeeIds?: unknown } | null
-        const selectedIds = await saveCallUploadReminderEmployees(prisma, body?.employeeIds)
-        return reply.send({ data: { selectedIds } })
-      } catch (error) {
-        return reply.status(400).send({ error: error instanceof Error ? error.message : String(error) })
-      }
-    })
+    const reminderEmployeeSettings = [
+      { path: 'call-upload-reminder-employees', get: getCallUploadReminderEmployees, save: saveCallUploadReminderEmployees },
+      { path: 'dajia-reminder-employees', get: getDajiaReminderEmployees, save: saveDajiaReminderEmployees }
+    ]
+    for (const setting of reminderEmployeeSettings) {
+      const path = '/api/v1/admin/' + setting.path
+      fastify.get(path, async (_request, reply) => {
+        const [employees, selectedIds] = await Promise.all([
+          prisma.employee.findMany({ where: { enabled: 1 }, select: { id: true, name: true }, orderBy: { id: 'asc' } }),
+          setting.get(prisma)
+        ])
+        return reply.send({ data: { employees, selectedIds } })
+      })
+      fastify.put(path, async (request, reply) => {
+        try {
+          const body = request.body as { employeeIds?: unknown } | null
+          const selectedIds = await setting.save(prisma, body?.employeeIds)
+          return reply.send({ data: { selectedIds } })
+        } catch (error) {
+          return reply.status(400).send({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })
+    }
 
     // 系统提醒规则与说明：集中汇总定时任务、业务触发条件、客户端通知与防重机制。
     fastify.get('/api/v1/admin/system-reminder-config', async (_request, reply) => {
@@ -832,6 +839,24 @@ export function registerAdminRoutes(
             dailyUploadDescription: '每天 11:30–12:00、17:30–18:00 两个时段内为已配置的启用员工生成提醒；每位员工每个时段仅生成一次。未主动延后的提醒错过时段后失效；员工主动延后时按延后时间再次提醒。'
           },
           rules: [
+            {
+              category: '大家养老',
+              name: '服务订单建单成功提醒',
+              trigger: '大家养老服务申请对应的 ABI 订单创建并确认成功',
+              target: '已配置接收大家养老提醒的启用员工',
+              content: '大家养老来单了，请尽快处理。弹窗附订单号。',
+              technicalConditions: ['在首次确认 ABI 订单的事务中为接收人生成桌面提醒'],
+              dedupeRule: '同一 ABI 订单每位接收人提醒一次'
+            },
+            {
+              category: '大家养老',
+              name: '状态回传异常提醒',
+              trigger: '状态回传失败、自动重试用尽，或结果无法确认',
+              target: 'ABI 订单客户经理。未分配或无法唯一匹配启用员工时，提醒已配置人员。',
+              content: '显示 ABI 订单号、回传状态、简短原因和处理方式。',
+              technicalConditions: ['发送明确失败可排查后重发。结果待确认时须先与大家养老核实该记录未入库。'],
+              dedupeRule: '同一 ABI 订单的同一次状态回传异常，每位接收人提醒一次'
+            },
             {
               category: '日常提醒',
               name: '通话录音与通话记录上传提醒',

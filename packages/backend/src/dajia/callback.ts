@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from 'fastify'
 import { DajiaAudit, errorCode } from './audit.js'
 import { loadDajiaCallbackConfig } from './credentials.js'
 import { serviceFor, shanghaiString } from './protocol.js'
+import { readDajiaAccountManager, remindDajiaCallbackAnomaly } from './reminders.js'
 
 const retryDelaySeconds = [60, 300, 900, 1800]
 export const dajiaCallbackStatuses = ['SUBMITTED', 'CANCEL', 'ABNORMAL_CANCEL', 'CONSUMED'] as const
@@ -84,18 +85,59 @@ async function sendDajiaCallback(config: CallbackConfig, payload: object, reques
   return { state: 'UNKNOWN', httpStatus, partnerCode, error: 'PARTNER_RESPONSE_UNCERTAIN' }
 }
 
+type CallbackAttempt = { applicationId: string; attempts: number; status: CallbackStatus }
+
+async function recordCallbackOutcome(
+  prisma: PrismaClient, logger: FastifyBaseLogger, job: CallbackAttempt, leaseId: string,
+  application: { abiOrderNo: string | null; applicationNo: string }, outcome: Outcome
+) {
+  const delay = outcome.state === 'RETRY' ? retryDelaySeconds[job.attempts - 1] : undefined
+  const state = outcome.state === 'RETRY' && delay === undefined ? 'FAILED' : outcome.state
+  const lastError = outcome.state === 'RETRY' && delay === undefined ? 'RETRIES_EXHAUSTED' : outcome.error ?? null
+  const order = application.abiOrderNo ? { abiOrderNo: application.abiOrderNo, applicationNo: application.applicationNo } : null
+  const abnormal = state === 'FAILED' || state === 'UNKNOWN'
+  const manager = order && abnormal ? await readDajiaAccountManager(order, logger) : ''
+  const updated = await prisma.$transaction(async tx => {
+    const changed = await tx.$executeRaw`
+      UPDATE dajia_pension_callback_jobs
+      SET state = ${state}, last_http_status = ${outcome.httpStatus ?? null},
+          last_partner_code = ${outcome.partnerCode ?? null}, last_error = ${lastError},
+          partner_record_id = ${outcome.recordId ?? null}, lease_id = NULL, lease_until = NULL,
+          next_attempt_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai') + ${delay ?? null}::int * INTERVAL '1 second',
+          updated_at = CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'
+      WHERE application_id = ${job.applicationId}::uuid AND event_status = ${job.status} AND lease_id = ${leaseId}::uuid
+    `
+    if (changed && order && abnormal) {
+      await remindDajiaCallbackAnomaly(tx, order, manager, {
+        status: job.status, attempts: job.attempts, state, error: lastError,
+        httpStatus: outcome.httpStatus, partnerCode: outcome.partnerCode
+      })
+    }
+    return changed
+  })
+  return { updated, state, lastError }
+}
+
 export async function processDajiaCallback(prisma: PrismaClient, logger: FastifyBaseLogger, request = fetch) {
   const config = await loadDajiaCallbackConfig(prisma)
-  await prisma.$executeRaw`
-    UPDATE dajia_pension_callback_jobs
-    SET state = 'UNKNOWN', last_error = 'SENDING_LEASE_EXPIRED', lease_id = NULL, lease_until = NULL,
-        updated_at = CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'
-    WHERE state = 'SENDING' AND lease_until <= CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'
+  const [expired] = await prisma.$queryRaw<Array<CallbackAttempt & {
+    leaseId: string; abiOrderNo: string | null; applicationNo: string
+  }>>`
+    SELECT j.application_id AS "applicationId", j.event_status AS status, j.attempts,
+           j.lease_id::text AS "leaseId", a.abi_order_no AS "abiOrderNo", a.application_no AS "applicationNo"
+    FROM dajia_pension_callback_jobs j JOIN dajia_pension_applications a ON a.id = j.application_id
+    WHERE j.state = 'SENDING' AND j.lease_until <= CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'
+    ORDER BY j.lease_until, j.application_id, j.event_status LIMIT 1
   `
+  if (expired) {
+    await recordCallbackOutcome(prisma, logger, expired, expired.leaseId, expired, {
+      state: 'UNKNOWN', error: 'SENDING_LEASE_EXPIRED'
+    })
+  }
   if (!config) return
 
   const leaseId = randomUUID()
-  const [job] = await prisma.$queryRaw<Array<{ applicationId: string; attempts: number; status: CallbackStatus; usedDate: string | null }>>`
+  const [job] = await prisma.$queryRaw<Array<CallbackAttempt & { usedDate: string | null }>>`
     WITH candidate AS (
       SELECT j.application_id, j.event_status FROM dajia_pension_callback_jobs j
       WHERE j.state IN ('PENDING', 'RETRY')
@@ -142,18 +184,7 @@ export async function processDajiaCallback(prisma: PrismaClient, logger: Fastify
       })
     }, request)
     : { state: 'FAILED', error: 'APPLICATION_DATA_INCOMPLETE' }
-  const delay = outcome.state === 'RETRY' ? retryDelaySeconds[job.attempts - 1] : undefined
-  const state = outcome.state === 'RETRY' && delay === undefined ? 'FAILED' : outcome.state
-  const lastError = outcome.state === 'RETRY' && delay === undefined ? 'RETRIES_EXHAUSTED' : outcome.error ?? null
-  const updated = await prisma.$executeRaw`
-    UPDATE dajia_pension_callback_jobs
-    SET state = ${state}, last_http_status = ${outcome.httpStatus ?? null},
-        last_partner_code = ${outcome.partnerCode ?? null}, last_error = ${lastError},
-        partner_record_id = ${outcome.recordId ?? null}, lease_id = NULL, lease_until = NULL,
-        next_attempt_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai') + ${delay ?? null}::int * INTERVAL '1 second',
-        updated_at = CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'
-    WHERE application_id = ${job.applicationId}::uuid AND event_status = ${status} AND lease_id = ${leaseId}::uuid
-  `
+  const { updated, state, lastError } = await recordCallbackOutcome(prisma, logger, job, leaseId, application, outcome)
   if (updated) await audit.save(prisma, logger, outcome.partnerCode ?? state, outcome.httpStatus ?? 0, {
     state, error: lastError, partnerCode: outcome.partnerCode ?? null, recordId: outcome.recordId ?? null
   })

@@ -794,6 +794,8 @@ model DajiaRight {
   thirdUniqueId    String   @unique @db.VarChar(128) @map("third_unique_id")
   pccId            String   @unique @db.VarChar(64) @map("pcc_id")
   packageCode      String   @db.VarChar(64) @map("package_code")
+  packageName      String?  @db.VarChar(128) @map("package_name")
+  contractCalculationItems String? @db.VarChar(255) @map("contract_calculation_items")
   status           Int      @db.SmallInt
   serviceStartTime DateTime @db.Timestamp(0) @map("service_start_time")
   serviceEndTime   DateTime @db.Timestamp(0) @map("service_end_time")

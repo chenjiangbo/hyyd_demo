@@ -3,6 +3,7 @@ import { Prisma, type DajiaRight, type PrismaClient } from '@prisma/client'
 import { findHuanyuVisitCity, listHuanyuVisitCities } from '../db/remoteDictionary.js'
 import { generateDdbh } from '../huanyuOrderSync.js'
 import { validateAbiFields, writeDajiaAbiOrder } from './abiOrder.js'
+import { remindDajiaOrderCreated } from './reminders.js'
 import { auditH5Link, errorCode, type DajiaAudit } from './audit.js'
 import { enqueueSubmittedCallback } from './callback.js'
 import { lockRight } from './rights.js'
@@ -235,7 +236,11 @@ export async function submitForm(
     if (session.expiresAt <= new Date()) throw new DajiaError('410', 'SESSION_NOT_AVAILABLE')
     identifyRight(audit, right)
     const duplicate = await tx.dajiaApplication.findUnique({ where: applicationKey })
-    if (duplicate) return { application: duplicate, serviceName: serviceFor(right.packageCode, duplicate.serviceCode)?.name ?? duplicate.serviceCode }
+    if (duplicate) return {
+      application: duplicate,
+      packageCode: right.packageCode,
+      serviceName: serviceFor(right.packageCode, duplicate.serviceCode)?.name ?? duplicate.serviceCode
+    }
     const preferredTimeMin = data.preferredTime && preferredTimeMinFor(session.serviceCode)
     if (data.preferredTime && preferredTimeMin &&
         shanghaiString(data.preferredTime).slice(0, 10) < preferredTimeMin.slice(0, 10)) {
@@ -253,7 +258,7 @@ export async function submitForm(
     if (cityCode && !city) throw new DajiaError('400', 'INVALID_VISIT_CITY')
     // 所有会消耗或释放次数的操作均锁同一权益行，防止并发超用。
     const service = await available(tx, right, session.serviceCode)
-    validateAbiFields({ ...data, name: patientName }, idCardNo, service.name, session.serviceCode)
+    validateAbiFields({ ...data, name: patientName }, idCardNo, service.name, session.serviceCode, right.packageCode)
     const application = await tx.dajiaApplication.create({
       data: {
         id: randomUUID(), sessionRef: session.publicRef, rightId: right.id, serviceCode: session.serviceCode,
@@ -272,9 +277,9 @@ export async function submitForm(
         ...(city && { visitCityCode: cityCode, visitCityName: city.name, visitProvinceName: city.province })
       }
     })
-    return { application, serviceName: service.name }
+    return { application, packageCode: right.packageCode, serviceName: service.name }
   })
-  const { application, serviceName } = await audit.step('postgres_save_application', async () => {
+  const { application, packageCode, serviceName } = await audit.step('postgres_save_application', async () => {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         return await saveApplication()
@@ -290,7 +295,7 @@ export async function submitForm(
   audit.requestData.applicationNo = application.applicationNo
   if (abiOrderNo) audit.requestData.abiOrderNo = abiOrderNo
   if (abiOrderNo && !application.abiConfirmedAt) {
-    await writeAbiOrder(prisma, { ...application, abiOrderNo }, serviceName, audit)
+    await writeAbiOrder(prisma, { ...application, abiOrderNo, packageCode }, serviceName, audit)
     await audit.step('postgres_confirm_abi_order', async () => {
       try {
         await prisma.$transaction(async tx => {
@@ -300,6 +305,7 @@ export async function submitForm(
           })
           if (confirmed.count) {
             await enqueueSubmittedCallback(tx, application.id)
+            await remindDajiaOrderCreated(tx, { abiOrderNo, applicationNo: application.applicationNo })
           } else {
             const current = await tx.dajiaApplication.findUnique({
               where: { id: application.id, abiOrderNo }, select: { abiConfirmedAt: true }

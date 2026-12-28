@@ -3,6 +3,8 @@ CREATE TABLE dajia_pension_rights (
   third_unique_id VARCHAR(128) NOT NULL,
   pcc_id VARCHAR(64) NOT NULL,
   package_code VARCHAR(64) NOT NULL,
+  package_name VARCHAR(128) NULL,
+  contract_calculation_items VARCHAR(255) NULL,
   status TINYINT UNSIGNED NOT NULL,
   service_start_time DATETIME NOT NULL,
   service_end_time DATETIME NOT NULL,

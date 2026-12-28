@@ -117,6 +117,7 @@ export function DesktopReminderPopup() {
 
   const totalCount = activeReminders.length
   const tag = currentItem.type === 'manual' ? '手工备忘' : '系统提醒'
+  const isDajiaReminder = (currentItem.extra_data ?? currentItem.extraData)?.reminderType === 'dajia_pension'
   const isUrgent = tag === '系统提醒'
   const timeStr = currentItem.remind_time || currentItem.remindTime
   const formattedTime = timeStr
@@ -250,7 +251,10 @@ export function DesktopReminderPopup() {
 
     return (
       <div className="space-y-1.5 text-[13px] leading-relaxed text-text-main font-normal">
-        {[{ label: 'B端订单号', value: currentItem.order_no || currentItem.orderNo }, { label: '寰宇订单号', value: currentItem.huanyu_order_no || currentItem.huanyuOrderNo }].filter((item) => item.value && item.value !== 'SYSTEM' && item.value !== 'ALL').map((item) => (
+        {[
+          { label: isDajiaReminder ? '申请编号' : 'B端订单号', value: currentItem.order_no || currentItem.orderNo },
+          { label: '寰宇订单号', value: isDajiaReminder ? null : currentItem.huanyu_order_no || currentItem.huanyuOrderNo }
+        ].filter((item) => item.value && item.value !== 'SYSTEM' && item.value !== 'ALL').map((item) => (
           <div key={item.label} className="flex items-center text-[13px]">
             <span className="w-[72px] shrink-0 whitespace-nowrap text-text-muted">{item.label}：</span>
             <span className="flex-1 font-mono break-all text-text-main">{item.value}</span>

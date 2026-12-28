@@ -1,5 +1,5 @@
 import type { Prisma, DajiaRight, PrismaClient } from '@prisma/client'
-import { DajiaError, knownProduct, parseShanghai, type ReportInput } from './protocol.js'
+import { DajiaError, parseShanghai, reportProductFieldsFor, type ReportInput } from './protocol.js'
 
 export async function lockRight(tx: Prisma.TransactionClient, id: bigint) {
   await tx.$queryRaw`SELECT id FROM dajia_pension_rights WHERE id = ${id} FOR UPDATE`
@@ -19,6 +19,8 @@ export async function saveReport(prisma: PrismaClient, input: ReportInput): Prom
     const start = input.serviceStartTime === undefined ? existing?.serviceStartTime : parseShanghai(input.serviceStartTime)
     const end = input.serviceEndTime === undefined ? existing?.serviceEndTime : parseShanghai(input.serviceEndTime)
     const status = input.status ?? existing?.status
+    const packageCode = existing?.packageCode ?? input.packageCode
+    const productFields = packageCode ? reportProductFieldsFor(packageCode) : undefined
 
     if (existing) {
       const fields = [
@@ -40,7 +42,7 @@ export async function saveReport(prisma: PrismaClient, input: ReportInput): Prom
       throw new DajiaError('400', 'INVALID_VALIDITY_PERIOD_OR_STATUS')
     }
     if (!existing) {
-      if (!input.packageCode || !knownProduct(input.packageCode) || !input.idCardType || !input.idCardNo) {
+      if (!packageCode || !productFields || !input.idCardType || !input.idCardNo) {
         throw new DajiaError('400', 'MISSING_REQUIRED_FIELDS_OR_UNKNOWN_PRODUCT')
       }
       const invalidPhone = input.phone != null && !/^\+?[0-9]{7,20}$/.test(input.phone)
@@ -51,18 +53,23 @@ export async function saveReport(prisma: PrismaClient, input: ReportInput): Prom
       return tx.dajiaRight.create({
         data: {
           thirdUniqueId: input.rightsNo, pccId: 'PCC' + row.next_id.toString().padStart(16, '0'),
-          packageCode: input.packageCode, status, serviceStartTime: start, serviceEndTime: end,
+          packageCode, ...productFields, status, serviceStartTime: start, serviceEndTime: end,
           idCardType: input.idCardType, idCardNo: input.idCardNo,
           customerName: input.name, customerPhone: input.phone ?? null
         }
       })
     }
 
+    const productFieldsChanged = productFields && (
+      productFields.packageName !== existing.packageName ||
+      productFields.contractCalculationItems !== existing.contractCalculationItems
+    )
     if (status === existing.status && start.getTime() === existing.serviceStartTime.getTime()
-      && end.getTime() === existing.serviceEndTime.getTime()) return existing
+      && end.getTime() === existing.serviceEndTime.getTime() && !productFieldsChanged) return existing
     return tx.dajiaRight.update({
       where: { id: existing.id },
       data: {
+        ...productFields,
         status, serviceStartTime: start, serviceEndTime: end, revision: { increment: 1 },
         nextSyncAt: null
       }

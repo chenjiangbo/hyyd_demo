@@ -6,7 +6,7 @@ import { errorCode, type DajiaAudit } from './audit.js'
 import { DajiaError, shanghaiString } from './protocol.js'
 
 const COLUMNS = [
-  'pcc_id', 'package_code', 'status', 'service_start_time', 'service_end_time', 'id_card_type',
+  'pcc_id', 'package_code', 'package_name', 'contract_calculation_items', 'status', 'service_start_time', 'service_end_time', 'id_card_type',
   'id_card_no', 'customer_name', 'customer_phone', 'revision', 'created_at', 'updated_at', 'synced_at'
 ]
 const TABLE = 'dajia_pension_rights'
@@ -86,13 +86,16 @@ export function createDajiaRemote(env: Pick<AppEnv, 'remoteDictDbHost' | 'remote
         const updatedAt = shanghaiString(right.updatedAt)
         const syncedAt = shanghaiString(new Date())
         if (remote) {
-          await db.query(query('UPDATE ' + TABLE + ' SET status = ?, service_start_time = ?, service_end_time = ?, '
+          await db.query(query('UPDATE ' + TABLE + ' SET package_name = ?, contract_calculation_items = ?, '
+            + 'status = ?, service_start_time = ?, service_end_time = ?, '
             + 'revision = ?, updated_at = ?, synced_at = ? WHERE third_unique_id = ?'), [
-            right.status, startTime, endTime, right.revision.toString(), updatedAt, syncedAt, right.thirdUniqueId
+            right.packageName, right.contractCalculationItems, right.status, startTime, endTime,
+            right.revision.toString(), updatedAt, syncedAt, right.thirdUniqueId
           ])
         } else {
           const values = [
-            right.pccId, right.packageCode, right.status, startTime, endTime, right.idCardType, right.idCardNo,
+            right.pccId, right.packageCode, right.packageName, right.contractCalculationItems,
+            right.status, startTime, endTime, right.idCardType, right.idCardNo,
             right.customerName, right.customerPhone, right.revision.toString(), shanghaiString(right.createdAt),
             updatedAt, syncedAt
           ]
