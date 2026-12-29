@@ -242,7 +242,7 @@ export function registerHealthCollection(backend: Backend): void {
     switch (message.action) {
       case 'page': {
         const { handlerIds: _handlerIds, sequence, ...page } = body;
-        await saveHealthRecord('pages', { ...page, pageNum: sequence ?? page.pageNum, sourcePageNum: page.pageNum,
+        await saveHealthRecord('pages', { ...page, pageNum: sequence ?? page.pageNum, sourcePageNum: page.sourcePageNum ?? page.pageNum,
           userId, runId: lease.runId, capturedAt: new Date().toISOString() });
         return write('pages', userId, lease.runId, body);
       }
@@ -262,6 +262,7 @@ export function registerHealthCollection(backend: Backend): void {
       case 'list': {
         const stage = body.stage;
         const early = stage === 'pending' || stage === 'working';
+        const serviceParentType = early ? (body.serviceParentType === 'HC' ? 'HC' : 'C') : '';
         const dates = stage === 'pending'
           ? { orderCreateDateBegin: body.dateBegin, orderCreateDateEnd: body.dateEnd }
           : stage === 'working'
@@ -272,7 +273,7 @@ export function registerHealthCollection(backend: Backend): void {
           ivTaskStatus: early ? '1004' : '1006',
           ...(early ? { appReceiveFlag: stage === 'pending' ? 'N' : 'Y' } : {}),
           pahOrderNo: '', policyOrderNo: '', subContractNo: '', clientName: '',
-          contactMobile: '', serviceParentType: early ? 'C' : '', serviceChildType: early ? [] : '', serviceItemCode: early ? [] : '',
+          contactMobile: '', serviceParentType, serviceChildType: early ? [] : '', serviceItemCode: early ? [] : '',
           hospitalCountry: '', hospitalProvince: '', hospitalCity: '',
           ...dates,
           pageNum: body.pageNum, pageSize: 10, userId
