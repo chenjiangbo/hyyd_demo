@@ -1,3 +1,4 @@
+import KnowledgePage from './pages/KnowledgePage'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { Layout } from './components/Layout'
@@ -69,6 +70,7 @@ export default function App(): React.JSX.Element {
         <Route path="image-analysis-records" element={<ImageAnalysisRecordsPage />} />
         <Route path="unmatched-refs" element={<UnmatchedRefsPage />} />
         <Route path="health" element={<HealthPage />} />
+        <Route path="knowledge" element={<KnowledgePage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="workflow-config" element={<WorkflowConfigPage />} />
         <Route path="ai-schedule-config" element={<AiScheduleConfigPage />} />

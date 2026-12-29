@@ -11,6 +11,7 @@ import { setupReminderIPC } from './reminder-window'
 import { PetIntakeService, type PetIntakeResult } from './pet-intake-service'
 import { NativeChatCollectorManager, type NativeChatCollectorHealth, type CollectorHealthState, type NativePendingImageMatch } from './native-chat-collector-manager'
 import { PetOrderAiService } from './pet-order-ai-service'
+import { PetKnowledgeHistory } from './pet-knowledge-history'
 
 loadRootEnv()
 
@@ -36,6 +37,14 @@ let isQuitting = false
 let closePromptInFlight = false
 let isAuthenticated = false
 let traySession: { employeeCode: string; backendUrl: string } | null = null
+let knowledgeHistory: PetKnowledgeHistory | null = null
+let knowledgeAbort: AbortController | null = null
+function currentKnowledgeOwner(): { employeeCode: string; backendUrl: string; store: PetKnowledgeHistory } {
+  if (!isAuthenticated || !traySession) throw new Error('请先登录')
+  knowledgeHistory ??= new PetKnowledgeHistory(join(app.getPath('userData'), 'knowledge-history.sqlite'))
+  return { ...traySession, store: knowledgeHistory }
+}
+
 let pendingPetCollectorNotice: { state: 'warning' | 'done'; message: string } | null = null
 let pendingPetMobileStatus: PetMobileStatus | null = null
 let pendingPetMobileReminder: string | null = null
@@ -321,16 +330,6 @@ function createPetWindow(): void {
     if (/^https:\/\/www\.haodf\.com\/(hospital|doctor)\/\d+\.html$/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  petWindow.webContents.on('context-menu', (event) => {
-    event.preventDefault()
-    if (!petWindow || petWindow.isDestroyed()) return
-    const contextMenu = Menu.buildFromTemplate([
-      { label: '隐藏浮动精灵', click: () => petWindow?.hide() },
-      { type: 'separator' },
-      { label: '退出客户端', click: quitApplication }
-    ])
-    contextMenu.popup({ window: petWindow })
-  })
   petWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     writePetDiagnostic('renderer:console', { level, message, line, sourceId })
   })
@@ -615,9 +614,80 @@ if (!gotLock) {
     // 仅未登录时由渲染层主动显示登录窗；已登录时工作台保持隐藏。
     ipcMain.on('window:show', () => mainWindow?.show())
     ipcMain.on('window:hide', () => mainWindow?.hide())
+    ipcMain.handle('pet:knowledge-list', (event) => {
+      if (event.sender !== petWindow?.webContents) throw new Error('请求来源无效')
+      const owner = currentKnowledgeOwner()
+      const sessions = owner.store.list(owner.employeeCode, owner.backendUrl)
+      if (!knowledgeAbort) for (const session of sessions) {
+        if (session.messages.some(message => message.status === 'pending')) {
+          session.messages = session.messages.map(message => message.status === 'pending' ? { ...message, status: 'failed' as const } : message)
+          owner.store.save(owner.employeeCode, owner.backendUrl, session)
+        }
+      }
+      return sessions
+    })
+    ipcMain.handle('pet:knowledge-create', (event) => {
+      if (event.sender !== petWindow?.webContents || knowledgeAbort) throw new Error('当前无法新建对话')
+      const owner = currentKnowledgeOwner()
+      return owner.store.create(owner.employeeCode, owner.backendUrl)
+    })
+    ipcMain.handle('pet:knowledge-delete', (event, id: unknown) => {
+      if (event.sender !== petWindow?.webContents || knowledgeAbort || typeof id !== 'string') throw new Error('当前无法删除对话')
+      const owner = currentKnowledgeOwner()
+      owner.store.delete(owner.employeeCode, owner.backendUrl, id)
+    })
+    ipcMain.handle('pet:knowledge-complete', async (event, id: unknown, rawQuery: unknown) => {
+      if (event.sender !== petWindow?.webContents || knowledgeAbort) throw new Error('当前无法发送问题')
+      if (typeof id !== 'string' || typeof rawQuery !== 'string' || !rawQuery.trim() || rawQuery.length > 4000) throw new Error('请输入问题')
+      const owner = currentKnowledgeOwner()
+      const session = owner.store.list(owner.employeeCode, owner.backendUrl).find(item => item.id === id)
+      if (!session) throw new Error('对话不存在')
+      const query = rawQuery.trim()
+      if (!session.messages.length) session.title = query
+      session.messages.push({ role: 'user', text: query, status: 'complete' }, { role: 'assistant', text: '', status: 'pending' })
+      owner.store.save(owner.employeeCode, owner.backendUrl, session)
+      const controller = new AbortController()
+      knowledgeAbort = controller
+      const sendUpdate = (): void => { if (!event.sender.isDestroyed() && isAuthenticated && traySession?.employeeCode === owner.employeeCode && traySession.backendUrl === owner.backendUrl) event.sender.send('pet:knowledge-update', session) }
+      sendUpdate()
+      try {
+        const response = await fetch(`${owner.backendUrl}/api/v1/knowledge/agent/complete`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Employee-Code': owner.employeeCode },
+          body: JSON.stringify({ query, ...(session.agentSessionId && { sessionId: session.agentSessionId }) }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(240_000)])
+        })
+        const payload = await response.json() as { data?: { answer?: unknown; sessionId?: unknown }; error?: string }
+        if (!response.ok) throw new Error(payload.error || '知识库查询失败')
+        if (typeof payload.data?.answer !== 'string' || !payload.data.answer.trim() || typeof payload.data.sessionId !== 'string' || !payload.data.sessionId) throw new Error('知识库回答不完整')
+        if (session.agentSessionId && session.agentSessionId !== payload.data.sessionId) throw new Error('知识库会话不匹配')
+        session.agentSessionId = payload.data.sessionId
+        session.messages[session.messages.length - 1].text = payload.data.answer
+        session.messages[session.messages.length - 1].status = 'complete'
+        owner.store.save(owner.employeeCode, owner.backendUrl, session); sendUpdate()
+        return session
+      } catch (error) {
+        session.messages[session.messages.length - 1].status = 'failed'
+        owner.store.save(owner.employeeCode, owner.backendUrl, session); sendUpdate()
+        throw error
+      } finally { if (knowledgeAbort === controller) knowledgeAbort = null }
+    })
+    ipcMain.handle('pet:knowledge-ask', async (_event, query: unknown) => {
+      if (!traySession) throw new Error('请先登录')
+      if (typeof query !== 'string' || !query.trim() || query.length > 4000) throw new Error('请输入问题')
+      const response = await fetch(`${traySession.backendUrl}/api/v1/knowledge/agent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Employee-Code': traySession.employeeCode },
+        body: JSON.stringify({ query: query.trim() }), signal: AbortSignal.timeout(240_000)
+      })
+      const data = await response.json() as { data?: { answer?: unknown }; error?: string }
+      if (!response.ok) throw new Error(data.error || '知识库查询失败')
+      if (typeof data.data?.answer !== 'string' || !data.data.answer.trim()) throw new Error('知识库未返回回答')
+      return data.data.answer
+    })
     ipcMain.on('session:set-authenticated', (_e, value: unknown) => {
       isAuthenticated = value === true
       if (!isAuthenticated) {
+        knowledgeAbort?.abort()
+        petWindow?.webContents.send('pet:knowledge-reset')
         imageOrderPicker?.close()
         traySession = null
         petOrderAi.setConfig({ backendUrl: '', employeeCode: '' })
@@ -637,7 +707,14 @@ if (!gotLock) {
       isQuitting = true
       app.quit()
     })
-    ipcMain.on('pet:hide', () => petWindow?.hide())
+    ipcMain.handle('pet:confirm-quit', async () => {
+      if (!petWindow || petWindow.isDestroyed()) throw new Error('浮动精灵窗口尚未创建')
+      const result = await dialog.showMessageBox(petWindow, {
+        type: 'question', title: '退出客户端', message: '确定退出客户端吗？',
+        buttons: ['取消', '退出'], defaultId: 0, cancelId: 0, noLink: true
+      })
+      if (result.response === 1) quitApplication()
+    })
     ipcMain.handle('pet:panel-show', (_e, panel: unknown) => showPetPanel(panel))
     ipcMain.handle('pet:panel-current', () => pendingPetPanel)
     ipcMain.handle('pet:panel-update', (_e, id: string, panel: unknown) => updatePetPanel(id, panel))
@@ -915,6 +992,7 @@ if (!gotLock) {
         const nextSession = { backendUrl: cfg.backendUrl.trim().replace(/\/$/, ''), employeeCode: cfg.employeeCode.trim() }
         nativeChatCollectors.setConfig(cfg)
         if (traySession && (traySession.backendUrl !== nextSession.backendUrl || traySession.employeeCode !== nextSession.employeeCode)) imageOrderPicker?.close()
+        if (traySession && (traySession.backendUrl !== nextSession.backendUrl || traySession.employeeCode !== nextSession.employeeCode)) { knowledgeAbort?.abort(); petWindow?.webContents.send('pet:knowledge-reset') }
         traySession = nextSession
         updateCollectorTrayStatus(nativeChatCollectors.getHealth())
         return { ok: true }

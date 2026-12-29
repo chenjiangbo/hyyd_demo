@@ -21,6 +21,7 @@ interface Pixel {
 interface PetAvatarProps {
   state: PetVisualState
   reducedMotion?: boolean
+  hovered?: boolean
 }
 
 const bodyPixels: Pixel[] = [
@@ -84,10 +85,11 @@ function PixelRect({ pixel, className }: { pixel: Pixel; className: string }): R
   )
 }
 
-export function PetAvatar({ state, reducedMotion = false }: PetAvatarProps): React.JSX.Element {
+export function PetAvatar({ state, reducedMotion = false, hovered = false }: PetAvatarProps): React.JSX.Element {
+  const excited = hovered && (state === 'idle' || state === 'done' || state === 'unknown')
   return (
     <svg
-      className={`pet-avatar pet-avatar--${state} ${reducedMotion ? 'pet-avatar--reduced-motion' : ''}`}
+      className={`pet-avatar pet-avatar--${state} ${excited ? 'pet-avatar--excited' : ''} ${reducedMotion ? 'pet-avatar--reduced-motion' : ''}`}
       viewBox="0 0 148 160"
       role="img"
       aria-label="寰宇医道像素精灵"
@@ -156,6 +158,24 @@ export function PetAvatar({ state, reducedMotion = false }: PetAvatarProps): Rea
       <g data-layer="mouth" className="pet-avatar__mouth">
         <path d="M70 104q4 6 8 0" fill="none" stroke="#6f2b23" strokeWidth="2.5" strokeLinecap="round" />
       </g>
+      {(excited || state === 'done' || state === 'unknown' || state === 'dragover' || state === 'receiving') && <g className="pet-avatar__expression">
+        <rect x="39" y="70" width="71" height="39" rx="8" fill="#fffcf7" />
+        {state === 'unknown' && !excited ? <>
+          <path d="M50 82l15 -5 M99 82l-15 -5" fill="none" stroke="#7d4030" strokeWidth="4" strokeLinecap="round" />
+          <ellipse cx="59" cy="89" rx="5" ry="8" fill="#54261e"/><ellipse cx="90" cy="89" rx="5" ry="8" fill="#54261e"/>
+          <path d="M67 105 Q74 98 81 105" fill="none" stroke="#943a29" strokeWidth="4" strokeLinecap="round" />
+          <path d="M104 72v13 M110 69v16 M116 72v13" stroke="#806f78" strokeWidth="4" strokeLinecap="round" opacity=".8" />
+        </> : state === 'done' && !excited ? <>
+          <path d="M49 85 Q59 74 69 85 M80 85 Q90 74 100 85" fill="none" stroke="#54261e" strokeWidth="5" strokeLinecap="round" />
+          <path d="M65 98 Q74 108 83 98" fill="none" stroke="#943a29" strokeWidth="4" strokeLinecap="round" />
+        </> : <>
+          <ellipse cx="59" cy="85" rx="6" ry="10" fill="#54261e"/><ellipse cx="90" cy="85" rx="6" ry="10" fill="#54261e"/>
+          <circle cx="61" cy="81" r="2.5" fill="white"/><circle cx="92" cy="81" r="2.5" fill="white"/>
+          <path d="M67 100 Q74 107 81 100" fill="none" stroke="#943a29" strokeWidth="3.5" strokeLinecap="round" />
+        </>}
+        {(state === 'dragover' || state === 'receiving') && <g className="pet-avatar__arms"><path d="M29 102 Q12 99 9 83 M119 102 Q136 99 139 83" fill="none" stroke="#e84c32" strokeWidth="9" strokeLinecap="round" /></g>}
+      </g>}
+      {state === 'done' && <g className="pet-avatar__fireworks" stroke="#ffb240" strokeWidth="4" strokeLinecap="round"><path d="M74 31v-12 M49 35l-8-9 M99 35l8-9 M35 47l-10-4 M113 47l10-4" /></g>}
       <g data-layer="receiving-file" className="pet-avatar__receiving-file">
         <rect x="8" y="61" width="23" height="29" rx="3" fill="#fffaf2" stroke="#e45736" strokeWidth="2" />
         <path d="M13 70h13M13 76h13M13 82h9" stroke="#e45736" strokeWidth="1.8" strokeLinecap="round" />

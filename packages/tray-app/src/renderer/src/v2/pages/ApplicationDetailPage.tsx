@@ -8341,9 +8341,9 @@ function groupAttachments(items: OrderAttachment[]): Array<{ fileType: string; i
 function fileTypeLabel(type: string): string {
   const labels: Record<string, string> = {
     '40': '身份证信息（身份证附件）',
-    '41': '社保卡信息（社保卡附件）',
-    '5000': '病历信息（病历附件）',
-    '5001': '其他附件信息',
+    '41': '病历信息（病历附件）',
+    '5000': '附件（5000）',
+    '5001': '医保卡图片',
     '5002': '补充资料',
     '100': '影像资料',
     '99': '历史资料',

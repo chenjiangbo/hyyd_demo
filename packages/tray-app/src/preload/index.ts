@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { KnowledgeSession } from '../main/pet-knowledge-history'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { NativeChatPendingImageMatch, PetDropImageMatch } from '@huanyu/shared-types'
 
@@ -10,7 +11,14 @@ const api = {
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   requestWindowClose: () => ipcRenderer.invoke('window:request-close'),
   quitApp: () => ipcRenderer.send('app:quit'),
-  hidePet: () => ipcRenderer.send('pet:hide'),
+  petKnowledgeAsk: (query: string): Promise<string> => ipcRenderer.invoke('pet:knowledge-ask', query),
+  petKnowledgeList: (): Promise<KnowledgeSession[]> => ipcRenderer.invoke('pet:knowledge-list'),
+  petKnowledgeCreate: (): Promise<KnowledgeSession> => ipcRenderer.invoke('pet:knowledge-create'),
+  petKnowledgeDelete: (id: string): Promise<void> => ipcRenderer.invoke('pet:knowledge-delete', id),
+  petKnowledgeComplete: (id: string, query: string): Promise<KnowledgeSession> => ipcRenderer.invoke('pet:knowledge-complete', id, query),
+  onPetKnowledgeUpdate: (callback: (session: KnowledgeSession) => void): (() => void) => { const listener = (_event: unknown, session: KnowledgeSession): void => callback(session); ipcRenderer.on('pet:knowledge-update', listener); return () => ipcRenderer.removeListener('pet:knowledge-update', listener) },
+  onPetKnowledgeReset: (callback: () => void): (() => void) => { const listener = (): void => callback(); ipcRenderer.on('pet:knowledge-reset', listener); return () => ipcRenderer.removeListener('pet:knowledge-reset', listener) },
+  confirmPetQuit: (): Promise<void> => ipcRenderer.invoke('pet:confirm-quit'),
   showPetPanel: (panel: unknown): Promise<void> => ipcRenderer.invoke('pet:panel-show', panel),
   getPetPanel: (): Promise<unknown | null> => ipcRenderer.invoke('pet:panel-current'),
   updatePetPanel: (panelId: string, panel: unknown): Promise<void> => ipcRenderer.invoke('pet:panel-update', panelId, panel),

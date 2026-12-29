@@ -20,7 +20,9 @@ RUN pnpm install --no-frozen-lockfile
 
 COPY packages/backend packages/backend
 COPY packages/admin-web packages/admin-web
+COPY packages/tray-app/src/pet packages/tray-app/src/pet
 COPY packages/shared-types packages/shared-types
+RUN ln -s ../admin-web/node_modules packages/tray-app/node_modules
 
 RUN pnpm --filter @huanyu/backend db:generate
 RUN pnpm --filter admin-web build

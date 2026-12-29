@@ -1,0 +1,10 @@
+[Unit]
+Description=Huanyu ABI order daily sync to RAGFlow
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+WorkingDirectory=/opt/hyyd-orders-initialization/20261009/daily-sync
+ExecStart=/bin/bash /opt/hyyd-orders-initialization/20261009/daily-sync/systemd/run-daily-sync.sh

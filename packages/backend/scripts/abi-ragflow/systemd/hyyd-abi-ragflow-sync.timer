@@ -1,0 +1,11 @@
+[Unit]
+Description=Huanyu ABI order daily sync at 02:00
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+AccuracySec=1s
+Unit=hyyd-abi-ragflow-sync.service
+
+[Install]
+WantedBy=timers.target

@@ -1,3 +1,4 @@
+import { registerKnowledgeRoutes } from '../knowledge/routes.js'
 import { lookupSpecialPrice, resolveExactDictionaryName, cleanIntentText, readTaikangIntent } from '../services/specialPrice.js'
 import { findTaikangHuanyuChannelMapping } from '../taikangHuanyuChannelMapping.js'
 import { ORDER_AI_FIELD_PROMPT_VERSION } from '../llm/orderAiExtraction.js'
@@ -329,6 +330,7 @@ export function registerApiRoutes(
   minioClient: Minio.Client,
   minioPublicClient: Minio.Client = minioClient
 ) {
+  registerKnowledgeRoutes(fastify, '/api/v1/knowledge')
   const env = getEnv()
 
   function applicationNosForConversationMatch(rawJson: unknown): string[] {

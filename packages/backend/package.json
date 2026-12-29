@@ -13,6 +13,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:generate": "prisma generate",
     "huanyu:backfill": "tsx src/scripts/backfillHuanyuOrders.ts",
+    "taikang:medical-init": "tsx src/scripts/taikangMedicalInitialize.ts --init",
+    "taikang:medical-run": "tsx src/scripts/taikangMedicalInitialize.ts --run",
     "huanyu:backfill-patient": "tsx src/scripts/backfillHuanyuPatientInfo.ts",
     "huanyu:backfill-product": "tsx src/scripts/backfillHuanyuChannelProductFields.ts",
     "huanyu:backfill-channel-mappings": "tsx src/scripts/backfillHuanyuChannelMappings.ts",
@@ -22,7 +24,8 @@
     "test:native-chat-application-link": "tsx src/services/nativeChatApplicationLink.test.ts",
     "test:native-chat-link": "tsx src/services/nativeChatMessageLink.test.ts",
     "huanyu:repair-patient-contacts": "tsx src/scripts/repairHuanyuPatientContacts.ts",
-    "test:master-data": "tsx scripts/test_master_data.ts"
+    "test:master-data": "tsx scripts/test_master_data.ts",
+    "knowledge:import": "node dist/scripts/importKnowledge.js"
   },
   "dependencies": {
     "@fastify/cookie": "^9.4.0",

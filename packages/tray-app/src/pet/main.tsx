@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PetAvatar, type PetVisualState } from './PetAvatar'
+import { PetKnowledgeChat } from './PetKnowledgeChat'
 import { PetBubble, type Candidate, type NativeImageMatch, type PetLookupOption, type PetPanel } from './PetBubble'
 import { orderAmountChange } from './orderAmountRules'
 import { applyHospitalSuggestion } from './hospitalSuggestion'
@@ -41,6 +42,12 @@ export function Pet(): React.JSX.Element {
   const specialPriceEdited = useRef<{ panelId: string; fields: Set<string> }>({ panelId: '', fields: new Set() })
   const [specialPriceText, setSpecialPriceText] = useState('')
   const [specialIntent, setSpecialIntent] = useState<{ panelId: string; hospital: string; doctor: string; pending: boolean }>({ panelId: '', hospital: '', doctor: '', pending: false })
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [characterHovered, setCharacterHovered] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatMaximized, setChatMaximized] = useState(false)
+  const [chatBusy, setChatBusy] = useState(false)
+  const menuTimer = useRef<number | null>(null)
   const [mode, setMode] = useState<PetMode>('idle')
   const [message, setMessage] = useState('把图片拖给我吧')
   const [candidates, setCandidates] = useState<Candidate[]>([])
@@ -314,21 +321,21 @@ export function Pet(): React.JSX.Element {
 
   // Drag-over stays compact so the drop target does not move under the cursor.
   const businessMinimized = businessPanel?.kind === 'form' && businessPanel.id === minimizedPanelId
-  const expanded = (businessPanelVisible && businessPanel !== null && !businessMinimized) || (mode !== 'idle' && mode !== 'dragover') || speaking
+  const expanded = (businessPanelVisible && businessPanel !== null && !businessMinimized) || (mode !== 'idle' && mode !== 'dragover') || speaking || menuOpen || chatOpen
 
-  const avatarState: PetVisualState = businessPanelVisible && businessPanel ? 'speaking' : mode === 'dragover'
+  const avatarState: PetVisualState = chatBusy && mode === 'idle' ? 'working' : mode === 'dragover'
     ? 'dragover'
     : mode === 'receiving'
       ? 'receiving'
       : mode === 'working'
         ? 'working'
         : mode === 'done'
-          ? (speaking ? 'speaking' : 'done')
+          ? 'done'
           : mode === 'unknown' || mode === 'warning'
             ? 'unknown'
             : mode === 'candidates'
               ? 'candidates'
-              : speaking ? 'speaking' : 'idle'
+              : businessPanelVisible && businessPanel ? 'speaking' : speaking ? 'speaking' : 'idle'
 
   const panel: PetPanel | null = (mode === 'candidates' && nativeImageMatch !== null
     ? { kind: 'image-match', match: nativeImageMatch, selectedApplicationNo }
@@ -337,7 +344,7 @@ export function Pet(): React.JSX.Element {
     : mode === 'unknown' || mode === 'warning'
       ? { kind: 'error', text: message }
       : mode === 'working' || mode === 'receiving'
-        ? { kind: 'progress', text: message }
+        ? null
         : mode === 'done' || speaking
             ? { kind: 'speech', text: message }
             : null)
@@ -716,6 +723,10 @@ export function Pet(): React.JSX.Element {
   }, [expanded])
 
   useEffect(() => {
+    if (chatOpen) void window.api.setPetBubbleSize(chatMaximized ? { width: 10000, height: 10000 } : { width: 560, height: 615 }).then((layout) => setBubbleSide(layout.bubbleSide))
+  }, [chatOpen, chatMaximized])
+
+  useEffect(() => {
     if (mode !== 'done' && mode !== 'unknown' && mode !== 'warning') return
     const timer = window.setTimeout(() => setMode('idle'), 4000)
     return () => window.clearTimeout(timer)
@@ -788,12 +799,19 @@ export function Pet(): React.JSX.Element {
     <main className={`pet-shell pet-${mode} pet-bubble-${bubbleSide} ${expanded ? 'pet-expanded' : 'pet-idle'} ${speaking ? 'pet-speaking' : ''}`}>
       <div
         className="pet-character"
+        onMouseEnter={() => { setCharacterHovered(true); if (menuTimer.current !== null) window.clearTimeout(menuTimer.current); setMenuOpen(true) }}
+        onMouseLeave={() => { setCharacterHovered(false); menuTimer.current = window.setTimeout(() => setMenuOpen(false), 350) }}
         onMouseDown={(event) => { void startPetDrag(event) }}
         onClick={() => { if (!petWasDragged.current && businessPanelVisible && businessMinimized) { setMinimizedPanelId(null); setPanelResumed(true) } }}
       >
-        <PetAvatar state={avatarState} />
+        <PetAvatar state={avatarState} hovered={characterHovered} />
         {mobileStatus.state !== 'unknown' && <span className={`pet-mobile-status pet-mobile-status--${mobileStatus.state}`} title={mobileStatusTitle} aria-label={mobileStatusTitle} />}
       </div>
+      {menuOpen && <nav className="pet-menu" aria-label="精灵菜单" onMouseEnter={() => { if (menuTimer.current !== null) window.clearTimeout(menuTimer.current) }} onMouseLeave={() => { menuTimer.current = window.setTimeout(() => setMenuOpen(false), 350) }}>
+        <button type="button" aria-label="知识库问答" title="知识库问答" onClick={() => { setChatOpen(true); setMenuOpen(false) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-2.3-1.7-5.3-1.9-8-1v12c2.7-.9 5.7-.7 8 1 2.3-1.7 5.3-1.9 8-1V5c-2.7-.9-5.7-.7-8 1Zm0 0v12"/><path d="M6.5 8h3M6.5 11h3M14.5 8h3M14.5 11h3"/></svg></button>
+        <button type="button" aria-label="HuanYuBuddy 敬请期待" data-tooltip="HuanYuBuddy 敬请期待" aria-disabled="true"><svg className="buddy-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#f13a2c" d="M5 4h4V2h4v2h5v2h3v11h-3v3h-4v2h-4v-2H6v-3H3V7h2z"/><path fill="#ffa338" d="M7 5h4V3h3v2h4v3H7zM4 9h3v6H4zM18 8h3v7h-3z"/><rect x="6" y="8" width="13" height="9" rx="2.5" fill="#fffaf2"/><path d="M10 11v3M15 11v3" fill="none" stroke="#54261e" strokeWidth="1.8" strokeLinecap="round"/><path d="M19 3v4M17 5h4" fill="none" stroke="#f23d2c" strokeWidth="2" strokeLinecap="round"/></svg><span className="buddy-tooltip" role="tooltip">HuanYuBuddy 敬请期待</span></button>
+      </nav>}
+      {<div className={`pet-chat${chatMaximized ? " pet-chat--maximized" : ""}`} style={{ display: chatOpen && !panel ? undefined : 'none' }}><PetKnowledgeChat onClose={() => { setChatOpen(false); setChatMaximized(false) }} active={chatOpen && !panel} onBusyChange={setChatBusy} maximized={chatMaximized} onToggleMaximize={() => setChatMaximized(value => !value)} /></div>}
       {expanded && panel !== null && <PetBubble
         panel={panel.kind === 'form' && panel.id === pricePanelId ? { ...panel, specialPriceText } : panel}
         onMinimize={panel === businessPanel && panel.kind === 'form' ? () => setMinimizedPanelId(panel.id) : undefined}

@@ -1,3 +1,4 @@
+import type { KnowledgeSession } from '../main/pet-knowledge-history'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type { NativeChatPendingImageMatch, PetDropImageMatch } from '@huanyu/shared-types'
 
@@ -133,7 +134,14 @@ declare global {
       minimizeWindow: () => void
       requestWindowClose: () => Promise<void>
       quitApp: () => void
-      hidePet: () => void
+      petKnowledgeAsk: (query: string) => Promise<string>
+      petKnowledgeList: () => Promise<KnowledgeSession[]>
+      petKnowledgeCreate: () => Promise<KnowledgeSession>
+      petKnowledgeDelete: (id: string) => Promise<void>
+      petKnowledgeComplete: (id: string, query: string) => Promise<KnowledgeSession>
+      onPetKnowledgeUpdate: (callback: (session: KnowledgeSession) => void) => () => void
+      onPetKnowledgeReset: (callback: () => void) => () => void
+      confirmPetQuit: () => Promise<void>
       showPetPanel: (panel: unknown) => Promise<void>
       getPetPanel: () => Promise<unknown | null>
       updatePetPanel: (panelId: string, panel: unknown) => Promise<void>

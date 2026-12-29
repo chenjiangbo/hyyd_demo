@@ -1,3 +1,4 @@
+import { registerKnowledgeRoutes } from '../knowledge/routes.js'
 import { registerDajiaAdminRoutes } from '../dajia/routes.js'
 import { DAJIA_CHANNEL_BUSINESS_KEY } from '../taikangHuanyuChannelMapping.js'
 import { getDajiaReminderEmployees, saveDajiaReminderEmployees } from '../dajia/reminders.js'
@@ -338,6 +339,7 @@ export function registerAdminRoutes(
       }
     })
 
+    registerKnowledgeRoutes(fastify, '/api/v1/admin/knowledge')
     registerDajiaAdminRoutes(fastify, prisma)
 
     // ───── 1. 登录 / 登出 / 当前管理员 ─────

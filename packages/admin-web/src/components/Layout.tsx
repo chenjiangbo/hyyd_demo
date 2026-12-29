@@ -29,6 +29,7 @@ const NAV_ITEMS: Array<{ to: string; label: string; icon: string; end?: boolean 
   { to: '/taikang-huanyu-channel-mappings', label: '业务渠道配置', icon: '⇄' },
   { to: '/system-reminders', label: '系统提醒说明', icon: '◷' },
   { to: '/health', label: '系统健康', icon: '✚' },
+  { to: '/knowledge', label: '浮动精灵', icon: '⌕' },
   { to: '/settings', label: '设置', icon: '⚙' }
 ]
 

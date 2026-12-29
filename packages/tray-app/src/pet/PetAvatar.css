@@ -57,3 +57,43 @@
 @keyframes pet-success { 0%, 100% { transform: translateY(0) scale(1); } 40% { transform: translateY(-6px) scale(1.04); } }
 @keyframes pet-talk { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
 @keyframes pet-unsure { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+.pet-avatar--idle { animation: pet-idle-float 4s ease-in-out infinite, pet-idle-tilt 28s ease-in-out infinite; }
+.pet-avatar--idle .pet-avatar__face-panel,
+.pet-avatar--idle .pet-avatar__eyes,
+.pet-avatar--idle .pet-avatar__face-details,
+.pet-avatar--idle .pet-avatar__mouth { animation-duration: 6s; }
+.pet-avatar--working .pet-avatar__energy-ring { opacity: .9; stroke-width: 4; stroke-dasharray: 12 5 3 7; animation: pet-ring 2s linear infinite; }
+.pet-avatar--working { animation: pet-working-bob 1.5s ease-in-out infinite; }
+.pet-avatar--done { animation: pet-success 700ms ease-out; }
+.pet-avatar--unknown { animation: pet-unsure .5s ease-in-out 2; }
+.pet-avatar--reduced-motion { animation: none !important; }
+@keyframes pet-idle-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes pet-idle-tilt { 0%, 88%, 100% { rotate: 0deg; } 92% { rotate: 2deg; } 96% { rotate: -1deg; } }
+@keyframes pet-working-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-2px) rotate(2deg); } }
+@media (prefers-reduced-motion: reduce) { .pet-avatar, .pet-avatar * { animation: none !important; transition: none !important; } }
+.pet-avatar--idle { animation: pet-idle-walk 12s ease-in-out infinite; }
+.pet-avatar--idle .pet-avatar__eyes { animation: pet-idle-look 12s ease-in-out infinite; }
+.pet-avatar--working .pet-avatar__energy-ring { opacity:0; animation:none; }
+.pet-avatar--working .pet-avatar__floating-pixels { transform-origin:74px 80px; animation:pet-pixels-orbit 1.6s linear infinite; filter:drop-shadow(0 0 5px rgba(255,144,55,.85)); }
+.pet-avatar--working .pet-avatar__floating-pixel { animation:pet-pixels-glow .8s ease-in-out infinite alternate; animation-delay:var(--pixel-delay); }
+.pet-avatar--excited { animation:pet-eager 1.5s ease-in-out infinite; }
+.pet-avatar--dragover { animation:pet-eager 1.2s ease-in-out infinite; }
+.pet-avatar--dragover .pet-avatar__arms { animation:pet-arms 1.2s ease-in-out infinite alternate; }
+.pet-avatar--receiving .pet-avatar__receiving-file { animation:pet-file-right .9s ease-in forwards; }
+.pet-avatar--done { animation:pet-cheer .7s ease-out both; }
+.pet-avatar--unknown { animation:pet-concern .65s ease-out both; }
+.pet-avatar__fireworks { transform-origin:74px 40px; animation:pet-fireworks 1.1s ease-out both; }
+@keyframes pet-idle-walk {0%,18%,72%,100%{transform:translate(0,0)}22%{transform:translate(-3px,-2px) rotate(-3deg)}26%{transform:translate(-6px,0)}30%{transform:translate(-9px,-2px) rotate(-3deg)}34%,42%{transform:translate(-12px,0)}46%{transform:translate(-9px,-2px) rotate(3deg)}50%{transform:translate(-6px,0)}54%{transform:translate(-3px,-2px) rotate(3deg)}58%,68%{transform:translate(0,0)}}
+@keyframes pet-idle-look {0%,16%,68%,100%{transform:translateX(0) scaleY(1)}17%,42%,67%{transform:translateX(0) scaleY(.12)}19%,38%{transform:translateX(-7px) scaleY(1)}45%,63%{transform:translateX(7px) scaleY(1)}}
+@keyframes pet-pixels-orbit {to{transform:rotate(360deg)}}
+@keyframes pet-pixels-glow {from{opacity:.7}to{opacity:1;filter:brightness(1.35)}}
+@keyframes pet-eager {0%,100%{transform:translateY(0)}50%{transform:translateY(-3px) rotate(-2deg)}}
+@keyframes pet-arms {from{transform:translateY(1px)}to{transform:translateY(-5px)}}
+@keyframes pet-cheer {0%,100%{transform:translateY(0)}35%{transform:translateY(-5px) scale(1.06)}}
+@keyframes pet-concern {0%{transform:rotate(0)}40%{transform:translateY(2px) rotate(-6deg)}100%{transform:translateY(1px) rotate(-3deg)}}
+@keyframes pet-fireworks {0%{opacity:0;transform:scale(.3)}25%{opacity:1}100%{opacity:0;transform:scale(1.7)}}
+@keyframes pet-file-right {0%{transform:translate(110px,-18px) scale(1.1);opacity:0}20%,70%{opacity:1}100%{transform:translate(48px,15px) scale(.12);opacity:0}}
+@media(prefers-reduced-motion:reduce){.pet-avatar,.pet-avatar *{animation:none!important;transition:none!important}}
+.pet-avatar--excited { animation:pet-eager 1.5s ease-in-out infinite; }
+@media(prefers-reduced-motion:reduce){.pet-avatar--excited{animation:none!important}}
