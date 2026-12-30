@@ -124,45 +124,30 @@ async function collect(run: Run) {
     const dateBegin = `${windowStart.slice(0, 10)} 00:00:00`;
     const dateEnd = `${windowEnd.slice(0, 10)} 00:00:00`;
     const inWindow = (date: string) => date >= windowStart && date <= windowEnd;
-    const lists = HEALTH_STAGES.flatMap(stage =>
-      (stage === 'feedback' ? [''] : ['C', 'HC']).map(serviceParentType => ({ stage, serviceParentType })));
-    let currentStage: HealthStage | undefined;
-    let stagePageNum = 0;
-    let previousListPages = 0;
-    let previousListRows = 0;
-    for (const { stage, serviceParentType } of lists) {
-      if (currentStage !== stage) {
-        currentStage = stage;
-        stagePageNum = 0;
-        previousListPages = 0;
-        previousListRows = 0;
-      }
+    for (const stage of HEALTH_STAGES) {
       const priority = HEALTH_STAGES.length - HEALTH_STAGES.indexOf(stage);
       const query = stage === 'feedback' ? { feedbackDateBegin: dateBegin, feedbackDateEnd: dateEnd }
         : { dateBegin: stage === 'working' ? `${healthMonthsBefore(windowEnd, 2).slice(0, 10)} 00:00:00` : dateBegin, dateEnd };
       let listPages = 0;
-      let listRows = 0;
-      for (let sourcePageNum = 1; sourcePageNum <= Math.max(1, listPages); sourcePageNum++) {
+      for (let pageNum = 1; pageNum <= Math.max(1, listPages); pageNum++) {
         if (await isPaused()) { state = 'paused'; break; }
-        // Each source query restarts at page 1. Stored page numbers are unique within the stage.
-        const pageRef = { stage, pageNum: ++stagePageNum, sequence: ++sequence, serviceParentType, sourcePageNum };
+        const pageRef = { stage, pageNum, sequence: ++sequence, serviceParentType: '', sourcePageNum: pageNum };
         let rows: JsonObject[];
         let pageTotal: number;
         let totalCount: number;
         try {
-          const response = await readPage(send, { ...query, stage, serviceParentType, pageNum: sourcePageNum });
-          if (response.pageNo !== sourcePageNum) throw new Error('接口返回的页码与请求不一致');
+          const response = await readPage(send, { ...query, stage, pageNum });
+          if (response.pageNo !== pageNum) throw new Error('接口返回的页码与请求不一致');
           rows = objects(response.dataList);
           pageTotal = numberField(response.totalPages);
           totalCount = numberField(response.totalCount);
-          listRows = Math.max(listRows, totalCount);
           listPages = Math.max(listPages, pageTotal);
-          totalPages = Math.max(totalPages, sequence + Math.max(0, listPages - sourcePageNum));
+          totalPages = Math.max(totalPages, sequence + Math.max(0, listPages - pageNum));
         } catch (error) {
           if (await isPaused()) { state = 'paused'; break; }
           await recordError(error, pageRef);
           await send('page', { ...pageRef, error: lastError });
-          if (sourcePageNum === 1) break;
+          if (pageNum === 1) break;
           continue;
         }
         scannedPages++;
@@ -173,8 +158,7 @@ async function collect(run: Run) {
           if ((stage === 'working' || (date && inWindow(date))) && handlerId) handlerIds.add(handlerId);
         }
         const page = object(await send('page', {
-          ...pageRef, totalPages: previousListPages + pageTotal, totalCount: previousListRows + totalCount,
-          rowCount: rows.length, handlerIds: [...handlerIds]
+          ...pageRef, totalPages: pageTotal, totalCount, rowCount: rows.length, handlerIds: [...handlerIds]
         }));
         if (!Array.isArray(page.matchedHandlerIds)) throw new Error('采集后台未返回实际处理人匹配结果');
         const matchedHandlerIds = new Set(page.matchedHandlerIds);
@@ -210,8 +194,6 @@ async function collect(run: Run) {
         await progress(sequence);
         if (state === 'paused') break;
       }
-      previousListPages += listPages;
-      previousListRows += listRows;
       if (state === 'paused') break;
     }
     if (state === 'completed' && errorCount) state = scannedPages ? 'partial_failure' : 'error';

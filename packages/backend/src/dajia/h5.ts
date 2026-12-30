@@ -54,6 +54,12 @@ function originAllowed(origin: string) {
 }
 
 export async function h5Origin(prisma: PrismaClient) {
+  if (process.env.NODE_ENV === 'development') {
+    const developmentOrigin = normalizeOrigin(process.env.DAJIA_H5_DEV_ORIGIN ?? '')
+    if (developmentOrigin && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(developmentOrigin)) {
+      return developmentOrigin
+    }
+  }
   const [row] = await prisma.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM sys_settings WHERE key = ${H5_ORIGIN_KEY}`
   const configured = row?.value && typeof row.value === 'object' && 'origin' in row.value
     ? (row.value as { origin: unknown }).origin : process.env.DAJIA_H5_ORIGIN

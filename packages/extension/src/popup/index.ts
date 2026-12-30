@@ -4,6 +4,9 @@ import { exportPinganData, exportPinganLogs } from '../pingan/localStore';
 import { PINGAN_PAUSED_KEY } from '../pingan/types';
 import { HEALTH_LOGIN_KEY, HEALTH_PAUSED_KEY, HEALTH_STATUS_KEY, type CollectionStatus } from '../pinganHealth/types';
 import { exportHealthLogs, exportHealthResults } from '../pinganHealth/localStore';
+import { AIA_PAUSED_KEY, AIA_PROBE_ENABLED_KEY, AIA_PROBE_STATUS_KEY, AIA_STATUS_KEY,
+  type AiaCollectionStatus, type AiaProbeStatus } from '../aia/collection';
+import { exportAiaLogs, exportAiaResults } from '../aia/localStore';
 import { XINHUA_PAUSED_KEY, XINHUA_STATUS_KEY, type XinhuaStatus } from '../xinhua/collection';
 import { exportXinhuaLogs, exportXinhuaOrders } from '../xinhua/localStore';
 
@@ -96,7 +99,30 @@ async function refreshStatus() {
   }
   await refreshPinganStatus();
   await refreshPinganHealthStatus();
+  await refreshAiaStatus();
   await refreshXinhuaStatus();
+}
+
+async function refreshAiaStatus(): Promise<void> {
+  const stored = await chrome.storage.local.get([AIA_PAUSED_KEY, AIA_STATUS_KEY, AIA_PROBE_ENABLED_KEY, AIA_PROBE_STATUS_KEY]);
+  const paused = stored[AIA_PAUSED_KEY] !== false;
+  const probeEnabled = stored[AIA_PROBE_ENABLED_KEY] === true;
+  const status = stored[AIA_STATUS_KEY] as AiaCollectionStatus | undefined;
+  const probe = stored[AIA_PROBE_STATUS_KEY] as AiaProbeStatus | undefined;
+  const waiting = '等待登录友邦并在 PT 任务管理页点击查询';
+  const states = { waiting, running: '正在采集', completed: '本轮已完成', partial_failure: '本轮部分失败',
+    error: '采集失败', paused: '本轮已暂停' };
+  $('aia-dot').className = paused ? 'dot dot-amber' : 'dot dot-green';
+  $('aia-text').textContent = paused ? '已暂停' : '每小时采集';
+  $('toggle-aia-collect').textContent = paused ? '恢复采集' : '暂停采集';
+  $('aia-status').textContent = status ? [states[status.state], status.error].filter(Boolean).join(' · ') : waiting;
+  $('aia-counts').textContent = status?.startedAt ? `已入库 ${status.orderCount} 单 · 错误 ${status.errorCount}` : '尚无采集记录';
+  $('toggle-aia-probe').textContent = probeEnabled ? '关闭两分钟登录测试' : '开启两分钟登录测试';
+  const probeAt = probe?.at && new Date(probe.at).toLocaleTimeString('zh-CN', { hour12: false });
+  $('aia-probe-status').textContent = !probeEnabled ? '' : probe?.state === 'success'
+    ? [probeAt, '列表查询成功', probe.since && probe.at &&
+      `距离页面查询约 ${Math.floor((Date.parse(probe.at) - probe.since) / 60_000)} 分钟`].filter(Boolean).join(' · ')
+    : [probeAt, probe?.error ?? waiting].filter(Boolean).join(' · ');
 }
 
 async function refreshXinhuaStatus(): Promise<void> {
@@ -176,8 +202,8 @@ async function refreshPinganStatus(): Promise<void> {
   if (backendStatus) label.textContent += ` · ${backendStatus}`;
 }
 
-function downloadJSON(data: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+function downloadJSON(data: unknown, filename: string, indentation?: number): void {
+  const blob = new Blob([JSON.stringify(data, null, indentation)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -491,6 +517,26 @@ async function clearEditAnalysis() {
     void exportHealthLogs().then(data => downloadJSON(data, `pingan-health-logs-${Date.now()}.json`))
       .catch(error => alert(`导出平安健康险采集日志失败：${String(error)}`));
   });
+  $('toggle-aia-collect').addEventListener('click', () => {
+    void (async () => {
+      const stored = await chrome.storage.local.get(AIA_PAUSED_KEY);
+      await chrome.storage.local.set({ [AIA_PAUSED_KEY]: stored[AIA_PAUSED_KEY] === false });
+    })().catch(error => alert(`切换友邦采集状态失败：${String(error)}`));
+  });
+  $('toggle-aia-probe').addEventListener('click', () => {
+    void (async () => {
+      const stored = await chrome.storage.local.get(AIA_PROBE_ENABLED_KEY);
+      await chrome.storage.local.set({ [AIA_PROBE_ENABLED_KEY]: stored[AIA_PROBE_ENABLED_KEY] !== true });
+    })().catch(error => alert(`切换友邦登录测试失败：${String(error)}`));
+  });
+  $('download-aia-data').addEventListener('click', () => {
+    void exportAiaResults().then(data => downloadJSON(data, `aia-results-${Date.now()}.json`, 2))
+      .catch(error => alert(`导出友邦采集结果失败：${String(error)}`));
+  });
+  $('download-aia-logs').addEventListener('click', () => {
+    void exportAiaLogs().then(data => downloadJSON(data, `aia-collection-logs-${Date.now()}.json`, 2))
+      .catch(error => alert(`导出友邦采集日志失败：${String(error)}`));
+  });
   $('toggle-xinhua-collect').addEventListener('click', () => {
     void (async () => {
       const stored = await chrome.storage.local.get(XINHUA_PAUSED_KEY);
@@ -509,6 +555,8 @@ async function clearEditAnalysis() {
     if (area === 'local' && (changes[PINGAN_STATUS_STORAGE_KEY] || changes[PINGAN_PAUSED_KEY])) void refreshPinganStatus();
     if (area === 'local' && (changes[HEALTH_STATUS_KEY] || changes[HEALTH_PAUSED_KEY])) void refreshPinganHealthStatus();
     if (area === 'session' && changes[HEALTH_LOGIN_KEY]) void refreshPinganHealthStatus();
+    if (area === 'local' && (changes[AIA_PAUSED_KEY] || changes[AIA_STATUS_KEY] || changes[AIA_PROBE_ENABLED_KEY] ||
+      changes[AIA_PROBE_STATUS_KEY])) void refreshAiaStatus();
     if (area === 'local' && (changes[XINHUA_STATUS_KEY] || changes[XINHUA_PAUSED_KEY])) void refreshXinhuaStatus();
   });
 

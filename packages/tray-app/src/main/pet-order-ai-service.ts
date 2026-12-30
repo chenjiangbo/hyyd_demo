@@ -81,7 +81,7 @@ export class PetOrderAiService {
     if (this.server) return
     this.server = createServer((request, response) => {
       const origin = request.headers.origin
-      const allowedPath = ['/pet/order-page', '/pet/order-site-config', '/pet/window-focus'].includes(request.url ?? '')
+      const allowedPath = ['/pet/order-page', '/pet/order-site-config', '/pet/window-focus', '/pet/dajia-order-status'].includes(request.url ?? '')
       // Chrome MV3 service-worker fetches to loopback may omit Origin. Accept that local request,
       // while continuing to reject requests carrying a different web/extension origin.
       if ((origin && origin !== EXTENSION_ORIGIN) || !allowedPath) {
@@ -121,6 +121,22 @@ export class PetOrderAiService {
       request.on('end', () => {
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+          if (request.url === '/pet/dajia-order-status') {
+            if (typeof body.orderNo !== 'string' || !/^[A-Za-z0-9-]{6,50}$/.test(body.orderNo) ||
+                (body.action !== 'check' && body.action !== 'saved')) { response.writeHead(400).end(); return }
+            const config = this.config
+            if (!config) { response.writeHead(401).end(); return }
+            void fetch(`${config.backendUrl}/api/v1/pet/dajia-order-status/${encodeURIComponent(body.orderNo)}`, {
+              method: body.action === 'check' ? 'GET' : 'POST',
+              headers: { 'X-Employee-Code': config.employeeCode },
+              signal: AbortSignal.timeout(10_000)
+            }).then(async result => {
+              if (!result.ok) { response.writeHead(result.status).end(); return }
+              const payload = await result.json() as { enabled?: boolean }
+              response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(payload))
+            }).catch(() => response.writeHead(503).end())
+            return
+          }
           if ((body.event !== 'open' && body.event !== 'close' && body.event !== 'suspend' && body.event !== 'refresh-failed' && body.event !== 'refresh-complete' && body.event !== 'wait-refresh') ||
               typeof body.token !== 'string' || !/^[a-f0-9-]{36}$/.test(body.token) ||
               typeof body.tabId !== 'number' || !Number.isInteger(body.tabId) || body.tabId < 0 ||

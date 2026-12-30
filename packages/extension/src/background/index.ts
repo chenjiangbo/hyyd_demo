@@ -15,6 +15,7 @@ import {
 } from '../pingan/localStore';
 import { PINGAN_INSTALL_DATE_KEY } from '../pingan/types';
 import { registerHealthCollection } from '../pinganHealth/background';
+import { registerAiaCollection } from '../aia/background';
 import { registerXinhuaCollection } from '../xinhua/background';
 
 console.log('[寰宇探针] Background Service Worker 已启动');
@@ -236,6 +237,7 @@ async function pinganBackendRequest(path: string, init: RequestInit = {}): Promi
 }
 
 registerHealthCollection(pinganBackendRequest);
+registerAiaCollection(pinganBackendRequest);
 registerXinhuaCollection(pinganBackendRequest);
 
 // ─── WebSocket 连接 ──────────────────────────────────────────
@@ -540,7 +542,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   switch (message.type) {
     case 'HYHOME_PAGE_EVENT':
       void handleHyhomePageEvent(message, sender)
-        .then(() => sendResponse({ ok: true }))
+        .then((result) => sendResponse({ ok: true, ...result }))
         .catch((error) => sendResponse({ ok: false, error: String(error) }));
       return true;
     case 'PINGAN_GET_INSTALL_DATE':

@@ -27,6 +27,20 @@ test('Guangzhou written consultation uses the 550 fee exception before matching 
   assert.equal(selectHealthProduct(cancelled, products), null)
 })
 
+test('uses the consultation channel and product rules for the second-opinion category', () => {
+  const source = {
+    stage: 'working',
+    listJson: { serviceItemName: '国内第二诊疗（恶性肿瘤）', serviceParentTypeDesc: '二诊', hospitalCityDesc: '上海市' },
+    detailJson: { infos: [section('FWXQ', { serviceItemInstanceName: '国内视频二诊（恶性肿瘤）' })] },
+    feedback: undefined
+  }
+  const matching = product('VIDEO', '上海市视频二诊服务（指定医院指定科室）T+3', '1000.00')
+  const other = product('WRITTEN', '上海市书面二诊服务（指定医院指定科室）T+3', '550.00')
+  assert.equal(healthChannel(source), 'pingan_health_consult')
+  assert.equal(selectHealthProduct(source, [other, matching])?.id, matching.id)
+  assert.equal(selectHealthProduct(source, [other]), null)
+})
+
 test('outpatient feedback beats fee and cancelled orders use the requested difficult department', () => {
   const source = {
     listJson: { serviceItemName: '门诊协助', serviceParentTypeDesc: '号床' },

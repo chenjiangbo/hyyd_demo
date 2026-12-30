@@ -111,25 +111,20 @@ test('collects all pages and optional feedback segments without files', { timeou
     begin: () => ({ runId: 'RUN', userId: 'USER', windowStart, windowEnd }),
     list: body => {
       listRequests.push(body);
-      if (body.stage === 'working' && body.serviceParentType === 'HC') return {
-        pageNo: body.pageNum, totalPages: 2, totalCount: 3,
+      if (body.stage === 'working') return {
+        pageNo: body.pageNum, totalPages: 2, totalCount: 5,
         dataList: body.pageNum === 1 ? [
-          { pahOrderNo: 'WORKING', actualHandlerId: 'HANDLER_A' },
-          { pahOrderNo: 'WORKING_HC_1', actualHandlerId: 'HANDLER_A', serviceParentTypeDesc: '号床' }
-        ] : [{ pahOrderNo: 'WORKING_HC_2', actualHandlerId: 'HANDLER_B', serviceParentTypeDesc: '号床' }]
-      };
-      if (body.stage === 'working') return { pageNo: 1, totalPages: 1, totalCount: 3, dataList: [
-        { pahOrderNo: 'WORKING', actualHandlerId: 'HANDLER_A' },
-        { pahOrderNo: 'SERVICE_ONLY', actualHandlerId: 'HANDLER_A' },
-        { pahOrderNo: 'UNMAPPED_WORKING', actualHandlerId: 'UNKNOWN' }
-      ] };
-      if (body.stage === 'pending' && body.serviceParentType === 'HC') return {
-        pageNo: 1, totalPages: 1, totalCount: 1, dataList: [
-          { pahOrderNo: 'PENDING_HC', createdDate: windowStart, actualHandlerId: 'HANDLER_A', serviceParentTypeDesc: '号床' }
+          { pahOrderNo: 'WORKING', actualHandlerId: 'HANDLER_A', serviceParentTypeDesc: '床' },
+          { pahOrderNo: 'SERVICE_ONLY', actualHandlerId: 'HANDLER_A' },
+          { pahOrderNo: 'UNMAPPED_WORKING', actualHandlerId: 'UNKNOWN' }
+        ] : [
+          { pahOrderNo: 'WORKING_SECOND_OPINION', actualHandlerId: 'HANDLER_A', serviceParentTypeDesc: '二诊' },
+          { pahOrderNo: 'WORKING_HC', actualHandlerId: 'HANDLER_B', serviceParentTypeDesc: '号床' }
         ]
       };
-      if (body.stage === 'pending') return { pageNo: 1, totalPages: 1, totalCount: 2, dataList: [
-        { pahOrderNo: 'PENDING', createdDate: windowStart },
+      if (body.stage === 'pending') return { pageNo: 1, totalPages: 1, totalCount: 3, dataList: [
+        { pahOrderNo: 'PENDING', createdDate: windowStart, serviceParentTypeDesc: '号' },
+        { pahOrderNo: 'PENDING_HC', createdDate: windowStart, actualHandlerId: 'HANDLER_A', serviceParentTypeDesc: '号床' },
         { pahOrderNo: 'TOO_OLD', createdDate: '2026-02-28 11:59:59' }
       ] };
       return { pageNo: body.pageNum, totalPages: 2, totalCount: rows.length,
@@ -185,19 +180,17 @@ test('collects all pages and optional feedback segments without files', { timeou
   assert.equal(result.errorCount, 0);
   assert.deepEqual(pages.map(x => [x.stage, x.pageNum, x.sequence, x.serviceParentType, x.sourcePageNum]), [
     ['feedback', 1, 1, '', 1], ['feedback', 2, 2, '', 2],
-    ['working', 1, 3, 'C', 1], ['working', 2, 4, 'HC', 1], ['working', 3, 5, 'HC', 2],
-    ['pending', 1, 6, 'C', 1], ['pending', 2, 7, 'HC', 1]
+    ['working', 1, 3, '', 1], ['working', 2, 4, '', 2], ['pending', 1, 5, '', 1]
   ]);
-  assert.deepEqual(pages.slice(2).map(x => [x.totalPages, x.totalCount]), [[1, 3], [3, 6], [3, 6], [1, 2], [2, 3]]);
+  assert.deepEqual(pages.slice(2).map(x => [x.totalPages, x.totalCount]), [[2, 5], [2, 5], [1, 3]]);
   assert.deepEqual(Array.from(pages[0].handlerIds), ['HANDLER_A']);
   assert.deepEqual(Array.from(pages[1].handlerIds), ['HANDLER_B', 'HANDLER_A', 'UNKNOWN']);
   assert.deepEqual(detailRequests, ['SERVICE_ONLY', 'WITH_MESSAGE', 'INPATIENT', 'MISSING_HANDLER', 'REJECTED',
-    'WORKING', 'WORKING_HC_1', 'WORKING_HC_2', 'PENDING', 'PENDING_HC']);
+    'WORKING', 'WORKING_SECOND_OPINION', 'WORKING_HC', 'PENDING', 'PENDING_HC']);
   assert.ok(listRequests.slice(0, 2).every(x => x.feedbackDateBegin === '2026-02-28 00:00:00' &&
     x.feedbackDateEnd === '2026-03-31 00:00:00'));
-  assert.deepEqual(listRequests.slice(2).map(x => [x.stage, x.serviceParentType, x.pageNum]), [
-    ['working', 'C', 1], ['working', 'HC', 1], ['working', 'HC', 2], ['pending', 'C', 1], ['pending', 'HC', 1]
-  ]);
+  assert.deepEqual(listRequests.slice(2).map(x => [x.stage, x.pageNum]), [['working', 1], ['working', 2], ['pending', 1]]);
+  assert.ok(listRequests.every(x => x.serviceParentType === undefined));
   assert.ok(listRequests.slice(2).every(x => x.dateBegin === (x.stage === 'working'
     ? '2026-01-31 00:00:00' : '2026-02-28 00:00:00') && x.dateEnd === '2026-03-31 00:00:00'));
   assert.ok(captured.slice(-5).every(x => x.lastFeedbackAt === undefined && x.tasksJson === undefined && x.feedbacks.length === 0));

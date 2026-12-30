@@ -42,11 +42,15 @@ function city(value: unknown): string {
   return ['北京', '上海', '广州'].find(place => name.includes(place)) ?? (name ? '其他' : '')
 }
 
+function isSecondOpinion(category: string, item: string): boolean {
+  return category === '二诊' || (category === '咨询' && item === '二诊服务')
+}
+
 export function healthChannel(source: HealthOrderSource): string | null {
   const l = obj(source.listJson)
   const category = txt(l.serviceParentTypeDesc)
   const item = txt(l.serviceItemName)
-  if ((category === '咨询' && item === '二诊服务') || (category === '号' && item.includes('检查'))) return CONSULT_CHANNEL
+  if (isSecondOpinion(category, item) || (category === '号' && item.includes('检查'))) return CONSULT_CHANNEL
   return ['号', '床', '号床'].includes(category) && /门诊|住院|手术/.test(item) ? MEDICAL_CHANNEL : null
 }
 
@@ -86,13 +90,7 @@ export function selectHealthProduct(source: HealthOrderSource, products: HuanyuC
   const requestedHospital = txt(q.hospitalName || cp.upstreamHospitalName || service.hospitalName || cp.hospitalName)
   const requestedDept = txt(req.departmentName || service.departmentName)
   let matches = products
-  if (item.includes('检查')) {
-    const area = city(list.hospitalCityDesc || cp.hospitalAreaName || q.hospitalAreaName)
-    const category = txt(list.serviceItemCode) === 'HMM0202C8' || /不含胃?肠镜|其他检查/.test(item) ? 'other'
-      : /胃镜|肠镜|穿刺/.test(item) ? 'special' : ''
-    matches = matches.filter(p => area && category && city(p.name) === area && p.name.includes('检查协助服务') &&
-      (category === 'other' ? /除.*(穿刺|胃肠镜)/.test(p.name) : !/除.*(穿刺|胃肠镜)/.test(p.name) && /胃肠镜|穿刺/.test(p.name)))
-  } else if (item === '二诊服务') {
+  if (isSecondOpinion(txt(list.serviceParentTypeDesc), item)) {
     const kind = /书面/.test(instance) ? '书面' : /视频/.test(instance) ? '视频' : ''
     const area = city(list.hospitalCityDesc || q.hospitalAreaName)
     const multi = /多学科|MDT/i.test(instance)
@@ -104,6 +102,12 @@ export function selectHealthProduct(source: HealthOrderSource, products: HuanyuC
       (multi ? p.name.includes('多学科') : p.name.includes('二诊服务')) &&
       (multi || (/指定医生/.test(instance) ? p.name.includes('指定医生') :
         rank ? norm(p.name).includes(norm('，' + rank + '）')) : p.name.includes('指定医院指定科室'))))
+  } else if (item.includes('检查')) {
+    const area = city(list.hospitalCityDesc || cp.hospitalAreaName || q.hospitalAreaName)
+    const category = txt(list.serviceItemCode) === 'HMM0202C8' || /不含胃?肠镜|其他检查/.test(item) ? 'other'
+      : /胃镜|肠镜|穿刺/.test(item) ? 'special' : ''
+    matches = matches.filter(p => area && category && city(p.name) === area && p.name.includes('检查协助服务') &&
+      (category === 'other' ? /除.*(穿刺|胃肠镜)/.test(p.name) : !/除.*(穿刺|胃肠镜)/.test(p.name) && /胃肠镜|穿刺/.test(p.name)))
   } else {
     const inpatient = /住院|手术/.test(item)
     const useRequest = cancelled || source.stage === 'pending' || source.stage === 'working'

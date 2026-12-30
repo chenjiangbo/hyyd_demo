@@ -175,9 +175,14 @@ async function remember(tabId: number, session: Session): Promise<void> {
   await chrome.storage.session.set({ [`hyhome:${tabId}`]: session })
 }
 
-export async function handleHyhomePageEvent(message: unknown, sender: chrome.runtime.MessageSender): Promise<void> {
-  if (!message || typeof message !== 'object' || !sender.tab?.id || sender.frameId === 0) return
-  const event = message as { kind?: string; orderNo?: string; channelOrderNo?: string; formOrderNo?: string | null; at?: number; values?: Record<string, string>; stage?: string }
+export async function handleHyhomePageEvent(message: unknown, sender: chrome.runtime.MessageSender): Promise<{ enabled?: boolean } | void> {
+  if (!message || typeof message !== 'object' || !sender.tab?.id) return
+  const event = message as { kind?: string; orderNo?: string; channelOrderNo?: string; formOrderNo?: string | null; at?: number; values?: Record<string, string>; stage?: string; resourceId?: string }
+  const dajiaSaved = event.kind === 'dajia-saved'
+  const dajiaEvent = event.kind === 'dajia-check' || dajiaSaved
+  const saveLog = '[大家养老 ABI 保存]'
+  if (dajiaSaved) console.info(saveLog, '扩展后台收到保存通知', { frameId: sender.frameId })
+  if (!dajiaEvent && sender.frameId === 0) return
   const tabId = sender.tab.id
   let stored = await chrome.storage.local.get(HYHOME_CONFIG_KEY)
   let sites = normalizeHyhomeSites(stored[HYHOME_CONFIG_KEY])
@@ -189,9 +194,39 @@ export async function handleHyhomePageEvent(message: unknown, sender: chrome.run
   }
   const topUrl = sender.tab.url ?? ''
   const site = siteForUrl(sites, topUrl)
-  if (!site || !new URL(topUrl).pathname.startsWith('/abi/eportal/pcportal/portal.do')) return
+  if (!site || (!dajiaEvent && !new URL(topUrl).pathname.startsWith('/abi/eportal/pcportal/portal.do'))) {
+    if (dajiaSaved) console.info(saveLog, '当前浏览器标签未匹配 ABI 站点')
+    return
+  }
   if (siteForUrl(sites, sender.url ?? '')?.origin !== site.origin &&
-      new URL(sender.url ?? topUrl).hostname !== new URL(site.origin).hostname) return
+      new URL(sender.url ?? topUrl).hostname !== new URL(site.origin).hostname) {
+    if (dajiaSaved) console.info(saveLog, '当前报表框架未匹配 ABI 站点')
+    return
+  }
+
+  if (dajiaEvent) {
+    const validOrderNo = typeof event.formOrderNo === 'string' && /^[A-Za-z0-9-]{6,50}$/.test(event.formOrderNo)
+    const matchesResource = event.resourceId === site.detailResourceId
+    const matchesOrigin = siteForUrl(sites, sender.url ?? '')?.origin === site.origin
+    if (!validOrderNo || !matchesResource || !matchesOrigin) {
+      if (dajiaSaved) console.info(saveLog, '扩展后台未通过保存通知核验', { validOrderNo, matchesResource, matchesOrigin })
+      return
+    }
+    if (dajiaSaved) console.info(saveLog, '向精灵桥接发送状态核对请求', { orderNo: event.formOrderNo })
+    const response = await fetch('http://127.0.0.1:43186/pet/dajia-order-status', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderNo: event.formOrderNo, action: dajiaSaved ? 'saved' : 'check' }),
+      signal: AbortSignal.timeout(12_000)
+    }).catch((error: unknown) => {
+      if (dajiaSaved) console.info(saveLog, '精灵桥接请求失败', {
+        orderNo: event.formOrderNo, timedOut: error instanceof Error && error.name === 'TimeoutError'
+      })
+      throw error
+    })
+    if (dajiaSaved) console.info(saveLog, '收到精灵桥接响应', { orderNo: event.formOrderNo, httpStatus: response.status })
+    else if (response.ok) return await response.json() as { enabled?: boolean }
+    return
+  }
 
   if (event.kind === 'trace' && ['捕获到订单计算请求', '计算请求的格式不是文本', '重算参数校验失败', '详情页收到重算指令', '报表计算超时或未返回结果', '计算返回新报表ID', '开始执行报表计算', '调用报表计算时报错'].includes(event.stage ?? '')) {
     console.info('[寰宇订单刷新]', event.stage)

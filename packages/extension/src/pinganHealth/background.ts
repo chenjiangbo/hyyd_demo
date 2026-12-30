@@ -262,7 +262,6 @@ export function registerHealthCollection(backend: Backend): void {
       case 'list': {
         const stage = body.stage;
         const early = stage === 'pending' || stage === 'working';
-        const serviceParentType = early ? (body.serviceParentType === 'HC' ? 'HC' : 'C') : '';
         const dates = stage === 'pending'
           ? { orderCreateDateBegin: body.dateBegin, orderCreateDateEnd: body.dateEnd }
           : stage === 'working'
@@ -273,7 +272,7 @@ export function registerHealthCollection(backend: Backend): void {
           ivTaskStatus: early ? '1004' : '1006',
           ...(early ? { appReceiveFlag: stage === 'pending' ? 'N' : 'Y' } : {}),
           pahOrderNo: '', policyOrderNo: '', subContractNo: '', clientName: '',
-          contactMobile: '', serviceParentType, serviceChildType: early ? [] : '', serviceItemCode: early ? [] : '',
+          contactMobile: '', serviceParentType: '', serviceChildType: early ? [] : '', serviceItemCode: early ? [] : '',
           hospitalCountry: '', hospitalProvince: '', hospitalCity: '',
           ...dates,
           pageNum: body.pageNum, pageSize: 10, userId

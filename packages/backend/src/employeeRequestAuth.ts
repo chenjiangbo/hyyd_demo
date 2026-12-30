@@ -11,7 +11,10 @@ const mappedAccountIngestPaths = new Set([
   '/api/v1/pingan-health/pages',
   '/api/v1/pingan-health/orders',
   '/api/v1/xinhua/identify',
-  '/api/v1/xinhua/orders'
+  '/api/v1/xinhua/orders',
+  '/api/v1/aia/runs/start',
+  '/api/v1/aia/runs/finish',
+  '/api/v1/aia/orders'
 ])
 
 export function isEmployeeAuthExemptPath(url: string): boolean {

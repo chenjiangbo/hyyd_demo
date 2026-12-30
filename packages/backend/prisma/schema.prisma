@@ -17,6 +17,8 @@ model Employee {
   pinganHealthUserId      String?                  @unique @db.VarChar(120) @map("pingan_health_user_id")
   xinhuaUserId            String?                  @unique @db.VarChar(120) @map("xinhua_user_id")
   xinhuaOrders            XinhuaOrder[]
+  aiaUserId               String?                  @unique @db.VarChar(120) @map("aia_user_id")
+  aiaCollectionRuns       AiaCollectionRun[]
   pinganHealthRuns        PinganHealthCollectionRun[]
   pinganHealthOrders      PinganHealthOrder[]
   pinganCollectionRuns    PinganCollectionRun[]   @relation("PinganCollector")
@@ -34,6 +36,39 @@ model Employee {
   mobileClientStates      MobileClientState[]
 
   @@map("employees")
+}
+
+model AiaCollectionRun {
+  id          String     @id @db.Uuid
+  employeeId  Int        @map("employee_id")
+  employee    Employee   @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  userId      String     @db.VarChar(120) @map("user_id")
+  startedAt   DateTime   @db.Timestamp(3) @map("started_at")
+  finishedAt  DateTime?  @db.Timestamp(3) @map("finished_at")
+  state       String     @db.VarChar(20)
+  orderCount  Int        @default(0) @map("order_count")
+  errorCount  Int        @default(0) @map("error_count")
+  orders      AiaOrder[]
+
+  @@index([employeeId, startedAt])
+  @@map("aia_collection_runs")
+}
+
+model AiaOrder {
+  taskNo      String           @id @db.VarChar(120) @map("task_no")
+  caseNo      String           @db.VarChar(120) @map("case_no")
+  status      String           @db.VarChar(2)
+  lastRunId   String           @db.Uuid @map("last_run_id")
+  lastRun     AiaCollectionRun @relation(fields: [lastRunId], references: [id], onDelete: Restrict)
+  listJson    Json             @map("list_json")
+  detailJson  Json             @map("detail_json")
+  firstSeenAt DateTime         @db.Timestamp(3) @map("first_seen_at")
+  lastSeenAt  DateTime         @db.Timestamp(3) @map("last_seen_at")
+
+  @@index([caseNo])
+  @@index([status, lastSeenAt])
+  @@index([lastRunId])
+  @@map("aia_orders")
 }
 
 model XinhuaOrder {

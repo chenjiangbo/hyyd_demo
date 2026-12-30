@@ -154,7 +154,7 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${pahOrderNo}, 0))`
       const previous = await tx.pinganHealthOrder.findUnique({
         where: { pahOrderNo },
-        select: { userId: true, stage: true, lastFeedbackAt: true, lastRun: { select: { windowEnd: true } } }
+        select: { userId: true, stage: true, listJson: true, lastFeedbackAt: true, lastRun: { select: { windowEnd: true } } }
       })
       if (previous) {
         if (stage === 'feedback' && previous.stage !== 'feedback') return false
@@ -162,7 +162,10 @@ export function registerPinganHealthCollectionRoutes(server: FastifyInstance, pr
         const stageOrder = stages.indexOf(stage) - previousStage
         if (stageOrder < 0) return true
         if (stageOrder === 0) {
-          if (previous.userId !== run.userId) throw new CollectionError(409, '工单已关联到另一个平安健康险账号')
+          if (previous.userId !== run.userId) {
+            if (handlerId && handlerId === healthActualHandlerId(previous.listJson)) return false
+            throw new CollectionError(409, '工单已关联到另一个平安健康险账号')
+          }
           const timeOrder = Number(lastFeedbackAt ?? 0) - Number(previous.lastFeedbackAt ?? 0)
           if (timeOrder < 0 || (timeOrder === 0 && previous.lastRun.windowEnd > run.windowEnd)) return true
         }
