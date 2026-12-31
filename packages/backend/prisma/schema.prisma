@@ -64,11 +64,29 @@ model AiaOrder {
   detailJson  Json             @map("detail_json")
   firstSeenAt DateTime         @db.Timestamp(3) @map("first_seen_at")
   lastSeenAt  DateTime         @db.Timestamp(3) @map("last_seen_at")
+  abiJob      AiaAbiJob?
 
   @@index([caseNo])
   @@index([status, lastSeenAt])
   @@index([lastRunId])
   @@map("aia_orders")
+}
+
+model AiaAbiJob {
+  taskNo        String    @id @db.VarChar(120) @map("task_no")
+  order         AiaOrder  @relation(fields: [taskNo], references: [taskNo], onDelete: Cascade)
+  candidateDdbh String    @unique @db.VarChar(50) @map("candidate_ddbh")
+  state         String    @default("pending") @db.VarChar(12)
+  abiOrderNo    String?   @db.VarChar(50) @map("abi_order_no")
+  nextAttemptAt DateTime  @default(dbgenerated("LOCALTIMESTAMP")) @db.Timestamp(3) @map("next_attempt_at")
+  leaseId       String?   @db.Uuid @map("lease_id")
+  note          String?   @db.VarChar(200)
+  preparedRunId String?   @db.Uuid @map("prepared_run_id")
+  preparedJson  Json?     @map("prepared_json")
+
+  @@index([state, nextAttemptAt])
+  @@index([abiOrderNo])
+  @@map("aia_abi_jobs")
 }
 
 model XinhuaOrder {

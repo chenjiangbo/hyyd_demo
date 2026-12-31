@@ -9,6 +9,7 @@ test('友邦只写入已绑定员工的有效批次和匹配的任务快照', as
   const runId = '35f13ec0-c1c2-49d4-9c2e-7118f66d5023'
   let running = false
   let upsertCount = 0
+  let enqueued = 0
   const run = {
     upsert: async () => { running = true; return { employeeId: 1, userId: 'collector', state: 'running' } },
     updateMany: async (args: { where: { id?: string } }) => {
@@ -26,11 +27,17 @@ test('友邦只写入已绑定员工的有效批次和匹配的任务快照', as
       assert.equal(userId, 'collector')
       return running ? [{ startedAt: '2026-12-30 10:00:00' }] : []
     },
-    $executeRaw: async (_query: TemplateStringsArray, taskNo: string, caseNo: string, status: string) => {
+    $executeRaw: async (query: TemplateStringsArray, taskNo: string, caseNo: string, status: string) => {
       assert.equal(taskNo, 'PT001')
+      if (query.join('').includes('INSERT INTO aia_abi_jobs')) {
+        assert.equal(upsertCount, 1)
+        enqueued++
+        return 1
+      }
       assert.equal(caseNo, 'SIC001')
       assert.equal(status, '12')
       upsertCount++
+      return upsertCount === 1 ? 1 : 0
     }
   }
   const prisma = {
@@ -41,7 +48,7 @@ test('友邦只写入已绑定员工的有效批次和匹配的任务快照', as
   } as unknown as PrismaClient
   const app = Fastify()
   t.after(() => app.close())
-  registerAiaCollectionRoutes(app, prisma)
+  registerAiaCollectionRoutes(app, prisma, true)
   const post = (path: string, body: object = {}) => app.inject({ method: 'POST', url: `/api/v1/aia/${path}`,
     payload: { runId, userId: 'collector', ...body } })
   const listJson = { taskNo: 'PT001', caseNo: 'SIC001', status: '01' }
@@ -55,7 +62,9 @@ test('友邦只写入已绑定员工的有效批次和匹配的任务快照', as
   assert.equal((await post('orders', { listJson, detailJson: { ...detailJson, status: '11' } })).statusCode, 400)
   assert.equal((await post('orders', { listJson, detailJson: { ...detailJson, caseNo: 'SIC002' } })).statusCode, 400)
   assert.deepEqual((await post('orders', { listJson, detailJson })).json(), { data: { saved: true } })
+  assert.deepEqual((await post('orders', { listJson, detailJson })).json(), { data: { saved: true } })
   assert.equal((await post('runs/finish', { state: 'completed', orderCount: 1, errorCount: 0 })).statusCode, 200)
   assert.equal((await post('orders', { listJson, detailJson })).statusCode, 409)
-  assert.equal(upsertCount, 1)
+  assert.equal(upsertCount, 2)
+  assert.equal(enqueued, 1)
 })

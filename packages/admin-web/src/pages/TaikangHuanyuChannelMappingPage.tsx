@@ -65,7 +65,8 @@ export default function TaikangHuanyuChannelMappingPage(): React.JSX.Element {
     try {
       await adminApi.saveTaikangHuanyuChannelMapping(mapping.businessKey, value)
       await loadMappings()
-      setMessage(`“${mapping.businessName}”的 B端渠道已保存。后续新建寰宇订单将立即按此配置匹配。`)
+      const saved = `“${mapping.businessName}”的 B端渠道已保存。`
+      setMessage(mapping.businessKey === 'aia' ? saved : `${saved}后续新建寰宇订单将立即按此配置匹配。`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '保存失败')
     } finally {

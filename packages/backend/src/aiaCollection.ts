@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { formatShanghaiDateTime } from './time/shanghaiTime.js'
+import { enqueueAiaAbiOrder } from './services/aiaAbiWorker.js'
 
 const context = z.object({
   userId: z.string().regex(/^[a-z\d][a-z\d._@-]{0,119}$/i),
@@ -30,7 +31,7 @@ class CollectionError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
 }
 
-export function registerAiaCollectionRoutes(server: FastifyInstance, prisma: PrismaClient) {
+export function registerAiaCollectionRoutes(server: FastifyInstance, prisma: PrismaClient, abiJobsEnabled = false) {
   function route<S extends z.ZodTypeAny>(
     path: string, schema: S, handle: (body: z.output<S>, employeeId: number) => Promise<unknown>
   ) {
@@ -88,7 +89,7 @@ export function registerAiaCollectionRoutes(server: FastifyInstance, prisma: Pri
         WHERE id = ${runId}::uuid AND employee_id = ${employeeId} AND user_id = ${userId} AND state = 'running'
         FOR SHARE`
       if (!run) throw new CollectionError(409, '友邦采集批次已结束或账号不匹配')
-      await tx.$executeRaw`
+      const written = await tx.$executeRaw`
         INSERT INTO aia_orders (task_no, case_no, status, last_run_id, list_json, detail_json, first_seen_at, last_seen_at)
         VALUES (${taskNo}, ${caseNo}, ${status}, ${runId}::uuid, ${JSON.stringify(listJson)}::jsonb,
                 ${JSON.stringify(detailJson)}::jsonb, ${run.startedAt}::timestamp, ${run.startedAt}::timestamp)
@@ -96,6 +97,7 @@ export function registerAiaCollectionRoutes(server: FastifyInstance, prisma: Pri
           last_run_id = EXCLUDED.last_run_id, list_json = EXCLUDED.list_json, detail_json = EXCLUDED.detail_json,
           last_seen_at = EXCLUDED.last_seen_at
         WHERE "aia_orders"."last_seen_at" < EXCLUDED."last_seen_at"`
+      if (written && abiJobsEnabled) await enqueueAiaAbiOrder(tx, taskNo)
     })
     return { saved: true }
   })

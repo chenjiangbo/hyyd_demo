@@ -1,7 +1,6 @@
 import { object, type JsonObject } from '../pinganHealth/types';
 
 export const AIA_PAGE = 'https://health-static.aia.com.cn/pta/pt-front/manage/index.html';
-export const AIA_ROUTE = '#/ProductsImplement/CaseManage';
 export const AIA_API = 'https://healthapi.aia.com.cn/ohp/ohp-pta/service/case/api/pt/';
 export const AIA_PAUSED_KEY = 'aiaCollectionPaused';
 export const AIA_PROBE_ENABLED_KEY = 'aiaSessionProbeEnabled';
@@ -26,14 +25,15 @@ export type AiaCollectionStatus = {
 };
 
 export type AiaProbeStatus = {
-  state: 'waiting' | 'success' | 'expired' | 'error';
+  state: 'waiting' | 'checking' | 'success' | 'expired' | 'error';
   at?: string;
+  nextAt?: number;
   since?: number;
   error?: string;
 };
 
-export function isAiaTaskPage(url: string | undefined): boolean {
-  return url?.split(/[?#]/, 1)[0] === AIA_PAGE && url.split('#')[1]?.split('?')[0] === AIA_ROUTE.slice(1);
+export function isAiaAppPage(url: string | undefined): boolean {
+  return url?.split(/[?#]/, 1)[0] === AIA_PAGE;
 }
 
 export function aiaListBody(status: AiaState, currentPage: number): JsonObject {

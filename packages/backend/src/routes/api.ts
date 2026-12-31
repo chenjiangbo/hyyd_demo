@@ -75,6 +75,7 @@ import { confirmPetImageOrder, dismissPetImage } from '../services/petImageConfi
 import { getOrderAiAutomationConfig, isImageAiEnabled } from '../services/orderAiAutomationConfig.js'
 import { originalMedicalInfo, pinganMedicalSource } from '../services/pinganMedicalMatching.js'
 import { readHealthMedical } from '../services/pinganHealthMedical.js'
+import { readAiaMedical } from '../services/aiaAbiWorker.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { formatShanghaiDateTime, parseShanghaiDateTime, shanghaiDateKey } from '../time/shanghaiTime.js'
 import { isEmployeeAuthExemptPath } from '../employeeRequestAuth.js'
@@ -4287,9 +4288,10 @@ function matchingHuanyuFact(predicate: Prisma.Sql): Prisma.Sql {
         if (matches.length === 1) pinganMedical = matches[0].medical_info ?? originalMedicalInfo(pinganMedicalSource(matches[0].detail_json, matches[0].order_type))
       }
       pinganMedical ??= await readHealthMedical(prisma, orderNo, data.order.sourceOrderNo, data.order.backupOrderNo)
+      const aiaMedical = await readAiaMedical(prisma, orderNo, data.order.sourceOrderNo, data.order.backupOrderNo)
       const registrationChannel = await findTaikangHuanyuChannelMapping(prisma, 'register_assist')
       const isTaikangRegistrationAssistance = Boolean(registrationChannel && data.order.channel === registrationChannel.huanyuChannelId)
-      return reply.send({ data: { ...data, pinganMedical, isTaikangRegistrationAssistance } })
+      return reply.send({ data: { ...data, pinganMedical, aiaMedical, isTaikangRegistrationAssistance } })
     } catch (error) {
       request.log.error({ error }, '读取远端订单失败')
       return reply.status(503).send({ error: '读取远端订单失败，请稍后重试' })

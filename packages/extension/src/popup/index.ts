@@ -109,7 +109,7 @@ async function refreshAiaStatus(): Promise<void> {
   const probeEnabled = stored[AIA_PROBE_ENABLED_KEY] === true;
   const status = stored[AIA_STATUS_KEY] as AiaCollectionStatus | undefined;
   const probe = stored[AIA_PROBE_STATUS_KEY] as AiaProbeStatus | undefined;
-  const waiting = '等待登录友邦并在 PT 任务管理页点击查询';
+  const waiting = '等待识别友邦登录会话';
   const states = { waiting, running: '正在采集', completed: '本轮已完成', partial_failure: '本轮部分失败',
     error: '采集失败', paused: '本轮已暂停' };
   $('aia-dot').className = paused ? 'dot dot-amber' : 'dot dot-green';
@@ -118,11 +118,13 @@ async function refreshAiaStatus(): Promise<void> {
   $('aia-status').textContent = status ? [states[status.state], status.error].filter(Boolean).join(' · ') : waiting;
   $('aia-counts').textContent = status?.startedAt ? `已入库 ${status.orderCount} 单 · 错误 ${status.errorCount}` : '尚无采集记录';
   $('toggle-aia-probe').textContent = probeEnabled ? '关闭两分钟登录测试' : '开启两分钟登录测试';
-  const probeAt = probe?.at && new Date(probe.at).toLocaleTimeString('zh-CN', { hour12: false });
+  const time = (value: string | number) => new Date(value).toLocaleTimeString('zh-CN', { hour12: false });
+  const probeAt = probe?.at && time(probe.at);
   $('aia-probe-status').textContent = !probeEnabled ? '' : probe?.state === 'success'
-    ? [probeAt, '列表查询成功', probe.since && probe.at &&
-      `距离页面查询约 ${Math.floor((Date.parse(probe.at) - probe.since) / 60_000)} 分钟`].filter(Boolean).join(' · ')
-    : [probeAt, probe?.error ?? waiting].filter(Boolean).join(' · ');
+    ? [probeAt, '列表查询成功', probe.nextAt && `下次 ${time(probe.nextAt)}`].filter(Boolean).join(' · ')
+    : probe?.state === 'checking' ? '已识别会话，正在测试列表查询'
+      : probe?.error ? [probeAt, `测试已停止 · ${probe.error}`].filter(Boolean).join(' · ')
+        : '正在自动识别友邦登录会话';
 }
 
 async function refreshXinhuaStatus(): Promise<void> {

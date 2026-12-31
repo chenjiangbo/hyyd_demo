@@ -522,14 +522,14 @@ export class PetOrderAiService {
       if (this.active?.token !== token || this.active.invalidated || this.active.formOrderNo !== orderNo) return
       const values = payload.data?.fields ?? {}
       const currentResponse = await fetch(`${config.backendUrl}/api/v1/pet/order-current?orderNo=${encodeURIComponent(orderNo)}`, { headers: { 'X-Employee-Code': config.employeeCode }, signal: AbortSignal.timeout(10_000) })
-      const currentPayload = await currentResponse.json() as { data?: { order: Record<string, string>; escorts: Array<{ id: string; escortName: string; escortPhone: string; serviceDate: string }>; pinganMedical?: PinganMedical | null; isTaikangRegistrationAssistance?: boolean }; error?: string }
+      const currentPayload = await currentResponse.json() as { data?: { order: Record<string, string>; escorts: Array<{ id: string; escortName: string; escortPhone: string; serviceDate: string }>; pinganMedical?: PinganMedical | null; aiaMedical?: PinganMedical | null; isTaikangRegistrationAssistance?: boolean }; error?: string }
       if (!currentResponse.ok || !currentPayload.data) throw new Error(currentPayload.error || '读取订单当前值失败')
       if (this.active?.token !== token || this.active.invalidated || this.active.formOrderNo !== orderNo) return
       this.currentSnapshot = currentPayload.data
       this.escortIdsByIndex = Object.fromEntries(currentPayload.data.escorts.map((record, index) => [String(index + 1), record.id]))
       const current = currentPayload.data.order
-      const pinganMedical = currentPayload.data.pinganMedical
-      const pinganFields = pinganMedical ? pinganMedicalFields(current, pinganMedical) : null
+      const sourceMedical = currentPayload.data.aiaMedical ?? currentPayload.data.pinganMedical
+      const medicalFields = sourceMedical ? pinganMedicalFields(current, sourceMedical) : null
       const productParams = new URLSearchParams({ channelId: current.channel, currentId: current.channelService })
       const productResponse = await fetch(`${config.backendUrl}/api/v1/dictionaries/huanyu/channel-products?${productParams}`, { headers: { 'X-Employee-Code': config.employeeCode }, signal: AbortSignal.timeout(8_000) })
       if (!productResponse.ok) throw new Error('服务项目读取失败')
@@ -627,7 +627,7 @@ export class PetOrderAiService {
         { id: 'amountChanged', label: '金额修改', type: 'checkbox' as const, value: 'false', placeholder: '金额修改', readOnly: cancelled },
         ...HOSPITAL_FIELDS.map(([id, label]) => ({
           id, label, type: 'text' as const,
-          ...(pinganFields ? pinganFields[id] : hasOrderHospitalGroup
+          ...(medicalFields ? medicalFields[id] : hasOrderHospitalGroup
             ? { value: current[id] ?? '', suggestion: (values[hospitalCode(id)] ?? '').trim() || undefined }
             : hasAiHospitalGroup
               ? { value: values[hospitalCode(id)] ?? '', aiPrefill: Boolean(values[hospitalCode(id)]) }

@@ -121,6 +121,25 @@ export async function findHuanyuVisitCity(code: string): Promise<{ name: string;
   return city && { name: String(city.name), province: String(city.province) }
 }
 
+export async function findHuanyuHospitalRegions(name: string) {
+  const [rows] = await readOnlyPool().execute<RowDataPacket[]>({
+    sql: `SELECT DISTINCT CAST(d.id AS CHAR) AS id, d.name, c.X_NAME AS city, c.S_NAME AS province,
+      (d.name = ? OR a.DZ_ID IS NOT NULL) AS exact_match
+      FROM dim_hy_yywh d
+      LEFT JOIN f_hy_yywh h ON h.id = d.id
+      LEFT JOIN DIM_CSLB c ON CAST(c.X_ID AS CHAR) = CAST(h.DQ_CS AS CHAR)
+        AND CAST(c.S_ID AS CHAR) = CAST(h.DQ_SF AS CHAR)
+      LEFT JOIN dim_yydz_20240307 a ON a.ADDRESS = ? AND LEFT(CAST(a.DZ_ID AS CHAR), 4) = CAST(d.id AS CHAR)
+      WHERE d.name = ? OR a.DZ_ID IS NOT NULL
+        OR (CHAR_LENGTH(?) >= 6 AND RIGHT(d.name, CHAR_LENGTH(?)) = ?)`,
+    timeout: 3000
+  }, [name, name, name, name, name, name])
+  const exact = rows.filter(row => Number(row.exact_match) === 1)
+  return (exact.length ? exact : rows).map(row => ({
+    id: String(row.id), name: String(row.name), city: String(row.city ?? ''), province: String(row.province ?? '')
+  }))
+}
+
 export async function listHuanyuOrderStatuses(): Promise<HuanyuChannelOption[]> {
   const [rows] = await readOnlyPool().execute<RowDataPacket[]>(
     "SELECT DISTINCT TRIM(ZT) AS name FROM HY_D_DDZT WHERE ZT IS NOT NULL AND TRIM(ZT) <> '' ORDER BY name"

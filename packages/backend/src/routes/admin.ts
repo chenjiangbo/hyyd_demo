@@ -64,7 +64,8 @@ const CHANNEL_BUSINESS_CONFIG = {
   pingan: '平安好医生',
   pingan_health_consult: '平安健康险二诊／检查',
   pingan_health_medical: '平安健康险门诊／住院',
-  [DAJIA_CHANNEL_BUSINESS_KEY]: '大家养老'
+  [DAJIA_CHANNEL_BUSINESS_KEY]: '大家养老',
+  aia: '友邦'
 } as const
 type ChannelBusinessKey = keyof typeof CHANNEL_BUSINESS_CONFIG
 
@@ -522,6 +523,7 @@ export function registerAdminRoutes(
            WHEN 'pingan_health_consult' THEN 4
            WHEN 'pingan_health_medical' THEN 5
            WHEN ${DAJIA_CHANNEL_BUSINESS_KEY} THEN 6
+           WHEN 'aia' THEN 7
            ELSE 99
          END
       `

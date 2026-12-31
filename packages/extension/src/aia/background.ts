@@ -1,13 +1,16 @@
 import { errorText, object, type JsonObject } from '../pinganHealth/types';
 import {
   AIA_API, AIA_COLLECT_ALARM, AIA_COLLECT_MINUTES, AIA_PAGE, AIA_PAUSED_KEY, AIA_PROBE_ALARM,
-  AIA_PROBE_ENABLED_KEY, AIA_PROBE_MINUTES, AIA_PROBE_STATUS_KEY, AIA_STATES, AIA_STATUS_KEY,
-  aiaListBody, aiaPage, aiaTaskNo, isAiaState, isAiaTaskPage, type AiaCollectionStatus, type AiaProbeStatus
+  AIA_PROBE_ENABLED_KEY, AIA_STATES, AIA_STATUS_KEY,
+  aiaListBody, aiaPage, aiaTaskNo, isAiaAppPage, isAiaState, type AiaCollectionStatus, type AiaState
 } from './collection';
 import { saveAiaEvent, saveAiaOrder, saveAiaRun, type AiaOrderResult, type AiaRunLog } from './localStore';
-import { AiaSessionError, aiaSource, readAiaAccount, readAiaAuthorization, type AiaSession } from './source';
+import { createAiaProbe } from './probe';
+import { AiaDetailResponseError, AiaSessionError, aiaSource, findAiaPageSession, readAiaAccount, readAiaAuthorization,
+  refreshAiaSession, sameAiaSession, type AiaSession } from './source';
 
 const sessionKey = 'aiaTaskSession';
+const rejectedSessionKey = 'aiaRejectedCollectionSession';
 const collectNextKey = 'aiaCollectionNext';
 type Backend = (path: string, init: RequestInit) => Promise<unknown>;
 
@@ -28,99 +31,121 @@ function saveDebug(record: Promise<void>) {
   return record.catch(() => { console.warn('[友邦] 本地采集记录保存失败'); });
 }
 
-async function saveProbe(status: AiaProbeStatus, source: 'probe' | 'session' = 'probe') {
-  const update = chrome.storage.local.set({ [AIA_PROBE_STATUS_KEY]: status });
-  if (status.state === 'waiting') return update;
-  await Promise.all([update, saveDebug(saveAiaEvent({ ...status, at: status.at ?? new Date().toISOString(), source }))]);
-}
-
 export function registerAiaCollection(backend: Backend): void {
   const ownNonces = new Set<string>();
   const observed = new Map<string, { token: string; nonce: string; documentId: string }>();
   const source = aiaSource(ownNonces);
-  const filter: chrome.webRequest.RequestFilter = { urls: [AIA_API + 'list*'], types: ['xmlhttprequest'] };
+  const loginProbe = createAiaProbe(source, getSession);
+  const filter: chrome.webRequest.RequestFilter = { urls: [AIA_API + 'list*', AIA_API + 'queryMessageList*'], types: ['xmlhttprequest'] };
   let collecting = false;
-  let probing = false;
+  let collectAgain = false;
 
   async function updateSchedule() {
     const flags = await settings();
     const active = await getSession();
     if (!active) {
-      await Promise.all([chrome.alarms.clear(AIA_COLLECT_ALARM), chrome.alarms.clear(AIA_PROBE_ALARM)]);
+      await chrome.alarms.clear(AIA_COLLECT_ALARM);
       if (flags.collect && !collecting) {
         const previous = (await chrome.storage.local.get(AIA_STATUS_KEY))[AIA_STATUS_KEY] as AiaCollectionStatus | undefined;
         await saveCollection({ orderCount: 0, errorCount: 0, ...previous, state: 'waiting', error: undefined });
       }
       return;
     }
-    for (const [enabled, name, minutes] of [
-      [flags.collect, AIA_COLLECT_ALARM, AIA_COLLECT_MINUTES],
-      [flags.probe, AIA_PROBE_ALARM, AIA_PROBE_MINUTES]
-    ] as const) {
-      if (!enabled) await chrome.alarms.clear(name);
-      else if ((await chrome.alarms.get(name))?.periodInMinutes !== minutes) {
-        await chrome.alarms.create(name, { periodInMinutes: minutes });
-      }
-    }
+    if (!flags.collect) await chrome.alarms.clear(AIA_COLLECT_ALARM);
   }
 
-  async function forgetSession(id: string, probeStatus: AiaProbeStatus, source: 'probe' | 'session' = 'session') {
+  async function rememberSession(observed: AiaSession, previous?: AiaSession) {
+    const rejected = (await chrome.storage.session.get(rejectedSessionKey))[rejectedSessionKey];
+    if (sameAiaSession(rejected, observed)) return previous;
+    const active = previous?.tabId === observed.tabId ? refreshAiaSession(previous, observed) : observed;
+    if (active !== previous) await chrome.storage.session.set({ [sessionKey]: active });
+    return active;
+  }
+
+  async function resolveCollectionSession() {
+    return navigator.locks.request(sessionKey, async () => {
+      const previous = await getSession();
+      const observed = await findAiaPageSession(previous?.tabId);
+      return observed ? rememberSession(observed, previous) : previous;
+    });
+  }
+
+  async function forgetSession(id: string, error: string, rejected = false) {
     await navigator.locks.request(sessionKey, async () => {
-      if ((await getSession())?.id !== id) return;
+      const active = await getSession();
+      if (active?.id !== id) return;
+      if (rejected) {
+        const { tabId, documentId, token } = active;
+        await chrome.storage.session.set({ [rejectedSessionKey]: { tabId, documentId, token } });
+      }
       await chrome.storage.session.remove(sessionKey);
       await updateSchedule();
-      await saveProbe(probeStatus, source);
+      await saveDebug(saveAiaEvent({ source: 'session', state: 'expired', at: new Date().toISOString(), error }));
     });
   }
 
   async function attach(tabId: number, { documentId, token, nonce }: { documentId: string; token: string; nonce: string }) {
-    await navigator.locks.request(sessionKey, async () => {
+    const active = await navigator.locks.request(sessionKey, async () => {
       const flags = await settings();
       if (!flags.collect && !flags.probe) return;
       const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-      if (!isAiaTaskPage(tab?.url)) return;
+      if (!isAiaAppPage(tab?.url)) return;
       const authorization = await readAiaAuthorization(tabId, documentId, nonce);
-      const existing = await getSession();
-      const sameSession = existing?.tabId === tabId && existing.documentId === documentId && existing.token === token;
-      await chrome.storage.session.set({ [sessionKey]: {
-        id: sameSession ? existing.id : crypto.randomUUID(), tabId, documentId, token, authorization, observedAt: Date.now()
-      } satisfies AiaSession });
-      if (flags.probe) {
-        await chrome.alarms.clear(AIA_PROBE_ALARM);
-        await saveProbe({ state: 'waiting' });
-      }
-      await updateSchedule();
+      return rememberSession({ id: crypto.randomUUID(), tabId, documentId, token, authorization, observedAt: Date.now() },
+        await getSession());
     });
+    if (active) void loginProbe.identify(active).catch(() => undefined);
     await collect();
   }
 
   async function collect() {
-    if (collecting) return;
+    if (collecting) { collectAgain = true; return; }
     collecting = true;
     let active: AiaSession | undefined;
     let stage = '识别登录账号';
     try {
       if (!(await settings()).collect) return;
-      active = await getSession();
-      if (!active) return;
+      active = await resolveCollectionSession();
+      if (!active) {
+        await updateSchedule();
+        return;
+      }
       const userId = await readAiaAccount(active);
       stage = '安排采集';
       const now = Date.now();
       const next = (await chrome.storage.session.get(collectNextKey))[collectNextKey] as Record<string, number> | undefined;
-      if ((next?.[userId] ?? 0) > now) return;
       if ((await getSession())?.id !== active.id || !(await settings()).collect) return;
+      const dueAt = next?.[userId] ?? 0;
+      if (dueAt > now) {
+        const alarm = await chrome.alarms.get(AIA_COLLECT_ALARM);
+        if (alarm?.periodInMinutes !== AIA_COLLECT_MINUTES || Math.abs(alarm.scheduledTime - dueAt) >= 1000) {
+          await chrome.alarms.create(AIA_COLLECT_ALARM, { when: dueAt, periodInMinutes: AIA_COLLECT_MINUTES });
+        }
+        return;
+      }
       const when = now + AIA_COLLECT_MINUTES * 60_000;
       await chrome.storage.session.set({ [collectNextKey]: { ...next, [userId]: when } });
       await chrome.alarms.create(AIA_COLLECT_ALARM, { when, periodInMinutes: AIA_COLLECT_MINUTES });
-      await capture(active, userId, now);
+      const interrupted = await capture(active, userId, now);
+      if (interrupted) {
+        const nextByUser = (await chrome.storage.session.get(collectNextKey))[collectNextKey] as Record<string, number> | undefined;
+        if (nextByUser?.[userId] === when) {
+          delete nextByUser[userId];
+          await chrome.storage.session.set({ [collectNextKey]: nextByUser });
+        }
+      }
     } catch (error) {
       const message = errorText(error);
-      if (active && error instanceof AiaSessionError) await forgetSession(active.id, { state: 'expired', error: message });
+      if (active && error instanceof AiaSessionError) await forgetSession(active.id, message, true);
       await saveDebug(saveAiaEvent({ at: new Date().toISOString(), source: 'collection', stage, state: 'error', error: message }));
       await saveCollection({ state: error instanceof AiaSessionError ? 'waiting' : 'error', orderCount: 0,
         errorCount: 1, error: message });
     } finally {
       collecting = false;
+      if (collectAgain) {
+        collectAgain = false;
+        void collect().catch(() => undefined);
+      }
     }
   }
 
@@ -136,6 +161,7 @@ export function registerAiaCollection(backend: Backend): void {
     let stage = '启动采集批次';
     let taskNo: string | undefined;
     let started = false;
+    let interrupted = false;
     const checkpoint = (finishedAt?: string) => Promise.all([
       saveCollection(status), saveDebug(saveAiaRun({ ...status, runId, userId, startedAt, finishedAt, pageReads, errors }))
     ]);
@@ -147,8 +173,23 @@ export function registerAiaCollection(backend: Backend): void {
     };
     const mayContinue = async () => {
       if (!(await settings()).collect) { status.state = 'paused'; return false; }
-      if ((await getSession())?.id !== active.id) throw new AiaSessionError('友邦登录或任务页已切换');
+      if ((await getSession())?.id !== active.id) throw new AiaSessionError('友邦登录会话已切换');
       return true;
+    };
+    const readDetail = async (taskNo: string, taskStatus: AiaState) => {
+      try {
+        return object(await source(active, { taskNo }));
+      } catch (error) {
+        if (!(error instanceof AiaDetailResponseError) || !(await mayContinue())) throw error;
+        try {
+          await source(active, { list: aiaListBody(taskStatus, 1), probe: 'collection' });
+        } catch (checkError) {
+          const message = `${error.message}，列表复查失败：${errorText(checkError)}`;
+          if (checkError instanceof AiaSessionError) throw new AiaSessionError(message);
+          throw new Error(message);
+        }
+        throw new Error(`${error.message}，列表复查仍可访问`);
+      }
     };
 
     await checkpoint();
@@ -181,7 +222,7 @@ export function registerAiaCollection(backend: Backend): void {
                 let included = true;
                 try {
                   stage = '查询订单详情';
-                  const detailJson = object(await source(active, { taskNo }));
+                  const detailJson = await readDetail(taskNo, taskStatus);
                   if (detailJson.taskNo !== taskNo || detailJson.caseNo !== listJson.caseNo) {
                     throw new Error('友邦详情与列表的任务或案件编号不一致');
                   }
@@ -216,7 +257,10 @@ export function registerAiaCollection(backend: Backend): void {
     } catch (error) {
       fail(error);
       status.state = status.orderCount ? 'partial_failure' : 'error';
-      if (error instanceof AiaSessionError) await forgetSession(active.id, { state: 'expired', error: status.error });
+      if (error instanceof AiaSessionError) {
+        interrupted = true;
+        await forgetSession(active.id, status.error ?? '友邦登录会话失效', true);
+      }
     }
     if (started) {
       stage = '完成采集批次';
@@ -229,32 +273,7 @@ export function registerAiaCollection(backend: Backend): void {
       }
     }
     await checkpoint(new Date().toISOString());
-  }
-
-  async function probe() {
-    if (probing) return;
-    probing = true;
-    try {
-      if (!(await settings()).probe) return;
-      const active = await getSession();
-      if (!active) return;
-      const at = new Date().toISOString();
-      try {
-        await source(active, { list: aiaListBody('01', 1), probe: true });
-        const current = await getSession();
-        if (current?.id === active.id && current.observedAt === active.observedAt && (await settings()).probe) {
-          await saveProbe({ state: 'success', at, since: active.observedAt });
-        }
-      } catch (error) {
-        const message = errorText(error);
-        if (error instanceof AiaSessionError) await forgetSession(active.id, { state: 'expired', at, error: message }, 'probe');
-        else if ((await getSession())?.id === active.id && (await settings()).probe) {
-          await saveProbe({ state: 'error', at, error: message });
-        }
-      }
-    } finally {
-      probing = false;
-    }
+    return interrupted;
   }
 
   chrome.webRequest.onBeforeSendHeaders.addListener(details => {
@@ -267,6 +286,12 @@ export function registerAiaCollection(backend: Backend): void {
     }
   }, filter, ['requestHeaders']);
   chrome.webRequest.onCompleted.addListener(details => {
+    if (details.tabId >= 0 && details.frameId === 0 && details.method === 'POST' && details.statusCode === 200 &&
+        details.initiator === new URL(AIA_PAGE).origin && details.url.split('?')[0] === AIA_API + 'queryMessageList') {
+      void loginProbe.identify().catch(() => undefined);
+      void collect().catch(() => undefined);
+      return;
+    }
     const request = observed.get(details.requestId);
     observed.delete(details.requestId);
     if (request && details.statusCode === 200) {
@@ -279,15 +304,23 @@ export function registerAiaCollection(backend: Backend): void {
 
   async function tabDeparted(tabId: number) {
     const active = await getSession();
-    if (active?.tabId === tabId) await forgetSession(active.id, { state: 'expired', error: '友邦任务页已离开' });
+    if (active?.tabId === tabId) await forgetSession(active.id, '原友邦标签页已关闭或离开友邦系统');
   }
-  chrome.tabs.onRemoved.addListener(tabId => void tabDeparted(tabId).catch(() => undefined));
-  chrome.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.url && !isAiaTaskPage(change.url)) void tabDeparted(tabId).catch(() => undefined);
+  function onTabDeparted(tabId: number) {
+    void tabDeparted(tabId).catch(() => undefined);
+    void loginProbe.tabDeparted(tabId).catch(() => undefined);
+  }
+  chrome.tabs.onRemoved.addListener(onTabDeparted);
+  chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (change.url && !isAiaAppPage(change.url)) onTabDeparted(tabId);
+    if ((change.url || change.status === 'complete') && isAiaAppPage(change.url ?? tab.url)) {
+      void loginProbe.identify().catch(() => undefined);
+      void collect().catch(() => undefined);
+    }
   });
   chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === AIA_COLLECT_ALARM) void collect().catch(() => undefined);
-    if (alarm.name === AIA_PROBE_ALARM) void probe().catch(() => undefined);
+    if (alarm.name === AIA_PROBE_ALARM) void loginProbe.tick().catch(() => undefined);
   });
 
   async function settingsChanged() {
@@ -302,6 +335,8 @@ export function registerAiaCollection(backend: Backend): void {
     if (area === 'local' && (changes[AIA_PAUSED_KEY] || changes[AIA_PROBE_ENABLED_KEY])) {
       void settingsChanged().catch(() => undefined);
     }
+    if (area === 'local' && changes[AIA_PROBE_ENABLED_KEY]) void loginProbe.settingsChanged().catch(() => undefined);
   });
-  void updateSchedule().catch(() => undefined);
+  void settingsChanged().catch(() => undefined);
+  void loginProbe.identify().catch(() => undefined);
 }

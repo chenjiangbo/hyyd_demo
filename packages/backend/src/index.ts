@@ -33,6 +33,7 @@ import { registerPinganIngestRoutes } from './pinganCollection.js'
 import { registerPinganHealthCollectionRoutes } from './pinganHealthCollection.js'
 import { registerXinhuaCollectionRoutes } from './xinhuaCollection.js'
 import { registerAiaCollectionRoutes } from './aiaCollection.js'
+import { aiaAbiJobsAvailable, startAiaAbiWorker } from './services/aiaAbiWorker.js'
 import { healthAbiJobsAvailable, startHealthAbiWorker } from './services/pinganHealthAbiWorker.js'
 import { pinganMysqlOrderJobsAvailable, startPinganMysqlOrderWorker } from './services/pinganMysqlOrderWorker.js'
 import { startPinganMedicalMatching } from './services/pinganMedicalMatching.js'
@@ -1118,7 +1119,8 @@ async function start() {
     const healthAbiEnabled = await healthAbiJobsAvailable(prisma)
     registerPinganHealthCollectionRoutes(server, prisma, healthAbiEnabled)
     registerXinhuaCollectionRoutes(server, prisma)
-    registerAiaCollectionRoutes(server, prisma)
+    const aiaAbiEnabled = await aiaAbiJobsAvailable(prisma)
+    registerAiaCollectionRoutes(server, prisma, aiaAbiEnabled)
 
     // 4.1 注册管理后台 admin 路由（独立 JWT cookie 鉴权，挂 /api/v1/admin/*）
     registerAdminRoutes(server, prisma, minioClient, minioPublicClient)
@@ -1211,6 +1213,10 @@ async function start() {
     if (healthAbiEnabled) {
       const stopHealthAbi = startHealthAbiWorker(prisma, server.log)
       server.addHook('onClose', async () => { stopHealthAbi() })
+    }
+    if (aiaAbiEnabled) {
+      const stopAiaAbi = startAiaAbiWorker(prisma, server.log)
+      server.addHook('onClose', stopAiaAbi)
     }
     if (pinganMedicalColumn?.available) {
       const stopPinganMedicalMatching = startPinganMedicalMatching(prisma, server.log)
